@@ -18,15 +18,17 @@ COPY crates ./crates
 COPY web ./web
 COPY plugins ./plugins
 COPY --from=web /src/web/dist ./web/dist
+# CARGO_JOBS limits parallel compilation on small servers (e.g. --build-arg CARGO_JOBS=1).
+ARG CARGO_JOBS=
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --locked --release -p minerva-server \
+    cargo build --locked --release -p minerva-server ${CARGO_JOBS:+--jobs $CARGO_JOBS} \
     && cp target/release/minerva-server /usr/local/bin/minerva-server
 
 # 3. Minimal runtime: one binary, a non-root user, and a data volume.
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin minerva \
     && mkdir -p /data && chown minerva:minerva /data
