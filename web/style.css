@@ -104,7 +104,7 @@ p {
 }
 .app-shell {
   display: grid;
-  grid-template-columns: 246px 1fr;
+  grid-template-columns: 266px 1fr;
   min-height: 100vh;
 }
 .sidebar {
@@ -112,8 +112,8 @@ p {
   border-right: 1px solid var(--line);
   position: fixed;
   inset: 0 auto 0 0;
-  width: 246px;
-  padding: 27px 17px 16px;
+  width: 266px;
+  padding: 20px 17px 12px;
   display: flex;
   flex-direction: column;
   z-index: 10;
@@ -125,7 +125,7 @@ p {
   font-size: 27px;
   letter-spacing: -1px;
   font-weight: 700;
-  padding: 0 12px 20px;
+  padding: 0 12px 14px;
 }
 .brand-mark {
   color: var(--accent);
@@ -160,8 +160,8 @@ p {
   border-color: #cfd5e2;
 }
 .workspace-button svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   margin-left: auto;
   flex: none;
   color: var(--muted);
@@ -211,8 +211,8 @@ p {
   outline-offset: 0;
 }
 .workspace-menu button > svg {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
   flex: none;
   color: var(--accent);
 }
@@ -222,8 +222,8 @@ p {
   font-size: 16px;
 }
 .workspace-menu .square.new svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 .menu-separator {
   height: 1px;
@@ -253,7 +253,7 @@ p {
   text-align: left;
   gap: 11px;
   width: 100%;
-  padding: 8px 12px;
+  padding: 5px 12px;
   border-radius: 7px;
   font-size: 17px;
   color: #68758a;
@@ -266,8 +266,8 @@ p {
 }
 .nav svg,
 .folder-button svg {
-  width: 17px;
-  height: 17px;
+  width: 21px;
+  height: 21px;
   flex-shrink: 0;
 }
 .shortcut {
@@ -390,8 +390,8 @@ p {
   align-items: center;
 }
 .top-actions svg {
-  width: 17px;
-  height: 17px;
+  width: 21px;
+  height: 21px;
 }
 .badge {
   font-size: 14px;
@@ -446,8 +446,8 @@ p {
   white-space: nowrap;
 }
 .btn svg {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
 }
 .btn.primary {
   background: #5e69d6;
@@ -607,8 +607,8 @@ p {
   color: #a194cc;
 }
 .folder-icon svg {
-  width: 21px;
-  height: 21px;
+  width: 26px;
+  height: 26px;
 }
 .folder-card:nth-child(3n + 2) .folder-icon {
   background: #eef5f2;
@@ -669,8 +669,8 @@ p {
   color: #69768a;
 }
 .view-toggle svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 .note-grid {
   display: grid;
@@ -750,8 +750,8 @@ p {
   font-size: 14px;
 }
 .note-meta svg {
-  width: 12px;
-  height: 12px;
+  width: 15px;
+  height: 15px;
 }
 .note-meta .star {
   margin-left: auto;
@@ -1784,8 +1784,8 @@ input[type="checkbox"] {
 .profile svg,
 .crumb > svg,
 .mobile-menu svg {
-  width: 17px;
-  height: 17px;
+  width: 21px;
+  height: 21px;
 }
 /* Theme tokens apply to both new tools and the original workspace. */
 :root {
@@ -3631,8 +3631,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   flex: 1;
 }
 .archived-banner svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   flex: none;
 }
 .template-badge {
@@ -4011,8 +4011,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   color: #bf5261;
 }
 .workspace-menu .square.danger svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 [data-theme="dark"] .tabs .danger-text,
 [data-theme="dark"] .workspace-menu .danger-item {
@@ -4056,8 +4056,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   color: #68758a;
 }
 .search-row svg {
-  width: 17px;
-  height: 17px;
+  width: 21px;
+  height: 21px;
   flex: none;
 }
 #quick-note {
@@ -4077,7 +4077,7 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   scrollbar-width: thin;
 }
 .side-section .section-label {
-  margin: 14px 0 4px;
+  margin: 8px 0 2px;
   padding: 0 4px 0 0;
   border-radius: 6px;
 }
@@ -4096,8 +4096,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
 }
 .section-toggle svg,
 .section-add svg {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
   transition: transform 0.15s;
 }
 .section-toggle[aria-expanded="false"] svg {
@@ -4119,8 +4119,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   font-size: 16px;
 }
 .side-empty svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   flex: none;
 }
 .tree-row {
@@ -4165,8 +4165,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   color: var(--muted);
 }
 .tree-toggle svg {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
   transform: rotate(-90deg);
   transition: transform 0.15s;
 }
@@ -4192,15 +4192,15 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   display: grid;
   flex: none;
   place-items: center;
-  width: 17px;
+  width: 21px;
   color: var(--muted);
 }
 .tree-row.active .tree-icon {
   color: inherit;
 }
 .tree-icon svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
 }
 .note-icon {
   font-size: 17px;
@@ -4259,8 +4259,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   color: inherit;
 }
 .tree-actions svg {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
 }
 .tree-actions [data-row-menu] svg {
   stroke-width: 3;
@@ -4306,8 +4306,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   outline: 0;
 }
 .row-menu button svg {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
   flex: none;
   color: var(--muted);
 }
@@ -4357,7 +4357,7 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   box-sizing: content-box;
 }
 .sidebar-scroll .nav + .side-section .section-label {
-  margin-top: 18px;
+  margin-top: 12px;
 }
 
 /* ------------------------------------------------------------------------
@@ -4392,8 +4392,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   font-size: 18px;
 }
 .db-embed-title svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   color: var(--accent);
 }
 .db-embed-meta {
@@ -4417,8 +4417,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   font-size: 16px;
 }
 .db-embed-actions button svg {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
 }
 .db-embed-actions button.primary {
   border-color: var(--accent);
@@ -4545,8 +4545,8 @@ body.focus-mode #blocks:focus-within .block:not(:focus-within) {
   font-size: 17px;
 }
 .db-embed-note svg {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
 }
 /* Database page: header menus and record actions. */
 .th-inner {
@@ -4569,8 +4569,8 @@ th:hover .th-menu,
   opacity: 1;
 }
 .th-menu svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   stroke-width: 3;
 }
 .record-actions {
@@ -4579,8 +4579,8 @@ th:hover .th-menu,
   white-space: nowrap;
 }
 .record-actions svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 [data-theme="dark"] .db-embed-actions button.primary {
   border-color: #737ce2;
@@ -5454,8 +5454,8 @@ dialog:has(#metadata-form) {
   color: var(--accent);
 }
 .fc-deck-icon svg {
-  width: 19px;
-  height: 19px;
+  width: 24px;
+  height: 24px;
 }
 .fc-deck-count {
   margin-top: auto;
@@ -5878,8 +5878,8 @@ dialog:has(#metadata-form) {
   color: var(--accent);
 }
 .workspace-menu .menu-hint svg {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
 }
 .workspace-menu .workspace-name {
   min-width: 0;
@@ -6158,8 +6158,8 @@ body.dragging-widget * {
   background: var(--soft);
 }
 .widget-choice-icon svg {
-  width: 20px;
-  height: 20px;
+  width: 25px;
+  height: 25px;
 }
 .widget-choice-add {
   align-self: center;
@@ -6167,8 +6167,8 @@ body.dragging-widget * {
 }
 .widget-choice-add svg {
   display: block;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
 }
 .widget-choice-copy {
   display: grid;
@@ -6399,8 +6399,8 @@ body.dragging-widget * {
 }
 .sharing-stat svg {
   grid-row: span 2;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   color: var(--accent);
 }
 .sharing-stat strong {
@@ -6475,8 +6475,8 @@ body.dragging-widget * {
   background: var(--line);
 }
 .sharing-icon svg {
-  width: 17px;
-  height: 17px;
+  width: 21px;
+  height: 21px;
 }
 .sharing-who {
   display: flex;
@@ -6505,8 +6505,8 @@ body.dragging-widget * {
   gap: 5px;
 }
 .sharing-who .pill svg {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
 }
 .pill-public {
   color: var(--accent);
@@ -6518,8 +6518,8 @@ body.dragging-widget * {
   justify-content: flex-end;
 }
 .sharing-actions svg {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
 }
 .sharing-empty {
   margin: 8px 0 0;
@@ -7657,8 +7657,8 @@ dialog.command-menu .command-menu-hint {
   color: var(--accent);
 }
 .import-source-icon svg {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
 }
 .import-form .import-source label {
   margin: 0;
@@ -8559,8 +8559,8 @@ body.comments-open .note-pane {
 }
 .graph-search-box > svg {
   position: absolute;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   inset-inline-start: 11px;
   top: 50%;
   transform: translateY(-50%);
@@ -8770,8 +8770,8 @@ body.comments-open .note-pane {
   white-space: nowrap;
 }
 .graph-link svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   flex: none;
 }
 @media (max-width: 900px) {
@@ -8898,8 +8898,8 @@ body.comments-open .note-pane {
   font-size: 17px;
 }
 .note-embed-note svg {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
 }
 /* The menu of a block's handle. */
 .block-controls:has([aria-expanded="true"]) {
@@ -9521,8 +9521,8 @@ body.presenting {
   outline-offset: 2px;
 }
 .search-field > svg {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   flex: none;
   color: var(--muted);
 }
@@ -9632,8 +9632,8 @@ body.presenting {
   }
 }
 .search-icon svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   color: var(--muted);
 }
 /* A formatted number cell: its symbol beside the field. */
@@ -9929,8 +9929,8 @@ mark.comment-quote {
   }
   #phone-search svg,
   #phone-customize svg {
-    width: 21px;
-    height: 21px;
+    width: 26px;
+    height: 26px;
   }
   .workspace-shell > .sidebar.open {
     bottom: var(--phone-nav-height);
@@ -9979,8 +9979,8 @@ mark.comment-quote {
     touch-action: manipulation;
   }
   .phone-nav svg {
-    width: 20px;
-    height: 20px;
+    width: 25px;
+    height: 25px;
   }
   .phone-nav button:hover,
   .phone-nav button[aria-current],
