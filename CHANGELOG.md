@@ -10,6 +10,8 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-03
+
 ### Changed
 
 - Enlarge text across the website, web app and public pages, scale interface icons to match, and widen the sidebar so workspace names still fit.
