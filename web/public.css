@@ -84,7 +84,7 @@ h4 {
   max-width: var(--measure);
   margin: 0 auto;
   padding: 28px 24px 0;
-  font-size: 14px;
+  font-size: 18px;
   font-weight: 600;
 }
 .site a {
@@ -112,7 +112,7 @@ h4 {
 .post-date {
   margin: 0 0 32px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 18px;
 }
 .block > :first-child {
   margin-top: 0;
@@ -134,7 +134,7 @@ h4 {
 }
 .youtube-link {
   margin: 6px 0 0;
-  font-size: 13px;
+  font-size: 17px;
 }
 img {
   max-width: 100%;
@@ -167,7 +167,7 @@ pre {
   padding: 14px 16px;
   border-radius: var(--radius);
   background: var(--code-bg);
-  font-size: 13.5px;
+  font-size: 17.5px;
   line-height: 1.55;
 }
 code {
@@ -182,13 +182,13 @@ code {
 .code-diagnostic {
   margin: -6px 0 12px;
   color: var(--danger);
-  font-size: 13px;
+  font-size: 17px;
 }
 .post-nav {
   margin-top: 48px;
   padding-top: 18px;
   border-top: 1px solid var(--line);
-  font-size: 14px;
+  font-size: 18px;
 }
 .posts {
   list-style: none;
@@ -202,13 +202,13 @@ code {
   border-bottom: 1px solid var(--line);
 }
 .posts a {
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 600;
   text-decoration: none;
 }
 .posts time {
   color: var(--muted);
-  font-size: 14px;
+  font-size: 18px;
 }
 .posts p {
   grid-column: 1 / -1;
@@ -220,7 +220,7 @@ code {
   padding: 10px 24px;
   background: var(--banner-bg);
   color: var(--banner-ink);
-  font-size: 14px;
+  font-size: 18px;
   text-align: center;
 }
 /* Syntax highlighting (shared palette with the app). */
@@ -422,7 +422,7 @@ merror {
 }
 .note-toc-title {
   margin: 0 0 4px;
-  font-size: 12px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
