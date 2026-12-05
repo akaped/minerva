@@ -28,7 +28,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # 3. Minimal runtime: one binary, a non-root user, and a data volume.
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates python3 \
+    && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
+    && python3 -m venv /opt/media \
+    && /opt/media/bin/pip install --no-cache-dir yt-dlp==2026.10.26 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin minerva \
     && mkdir -p /data && chown minerva:minerva /data
