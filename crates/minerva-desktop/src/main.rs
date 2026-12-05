@@ -47,6 +47,21 @@ const SHORTCUTS: &str = r#"window.addEventListener("keydown", (e) => {
   }
 }, true);"#;
 
+/// WebKitGTK crashes the whole app when a request to the app's own scheme
+/// carries a `File`, `Blob` or `FormData` body (it reads the body through a
+/// blob registry that only exists in the network process). Pages send bytes
+/// instead; this turns any such body into bytes before it leaves the page.
+#[cfg(target_os = "linux")]
+const BODY_BYTES: &str = r#"(() => {
+  const send = window.fetch;
+  window.fetch = async function (input, init) {
+    const body = init && init.body;
+    if (!(body instanceof Blob || body instanceof FormData)) return send.call(this, input, init);
+    const request = new Request(input, init);
+    return send.call(this, input, { ...init, headers: request.headers, body: await request.arrayBuffer() });
+  };
+})();"#;
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("minerva: {e}");
@@ -64,14 +79,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let registry = Registry::load(config.join("connections.json"))?;
     // `memory` keeps sign-ins only until exit, for kiosks, tests, and systems
     // without a credential service.
-    let gateway = Arc::new(match std::env::var("MINERVA_CREDENTIAL_STORE").as_deref() {
-        Ok("memory") => Gateway::new(Transport::new()?, registry, MemoryStore::default()),
-        _ => Gateway::new(
-            Transport::new()?,
-            registry,
-            KeyringStore::new("minerva-desktop"),
-        ),
-    });
+    // Single sign-on opens the system browser, never this webview (RFC 8252).
+    let gateway = Arc::new(
+        match std::env::var("MINERVA_CREDENTIAL_STORE").as_deref() {
+            Ok("memory") => Gateway::new(Transport::new()?, registry, MemoryStore::default()),
+            _ => Gateway::new(
+                Transport::new()?,
+                registry,
+                KeyringStore::new("minerva-desktop"),
+            ),
+        }
+        .with_browser(open_external),
+    );
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -172,6 +191,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Also in frames: notes open in note tabs, which are frames.
         .with_initialization_script_for_main_only(&video_script, false)
         .with_devtools(cfg!(debug_assertions));
+    // Also in frames: notes open in note tabs, which are frames.
+    #[cfg(target_os = "linux")]
+    let builder = builder.with_initialization_script_for_main_only(BODY_BYTES, false);
     #[cfg(windows)]
     let builder = {
         use wry::WebViewBuilderExtWindows;

@@ -39,31 +39,39 @@ export async function renderAISettings({
   data,
   error,
   localMode = false,
+  personal = localMode,
 }) {
   const epoch = generation;
-  const providers = await api("ai/providers");
+  const profilePath = personal ? "ai/personal-providers" : "ai/providers";
+  const [providers, chatgpt] = await Promise.all([
+    api(profilePath),
+    personal ? api("ai/chatgpt/available") : null,
+  ]);
+  const canManage = personal || data.user.admin;
   if (epoch !== generation) return;
-  $("#breadcrumb").textContent = $t("AI providers");
+  const title = personal ? $t("Personal AI providers") : $t("AI providers");
+  $("#breadcrumb").textContent = title;
   $("#content").innerHTML =
-    `<section class="page"><div class="eyebrow">${$t("IN-APP INTELLIGENCE")}</div><div class="page-heading"><div><h1>${$t("AI providers")}</h1><p class="subtitle">${localMode ? $t("Choose private models for this computer.") : $t("Choose the models your server can use for contextual chat.")}</p></div>${data.user.admin ? `<button class="btn primary" id="add-provider">${$t("+ Add provider")}</button>` : ""}</div>
+    `<section class="page"><div class="eyebrow">${$t("IN-APP INTELLIGENCE")}</div><div class="page-heading"><div><h1>${title}</h1><p class="subtitle">${localMode ? $t("Choose private models for this computer.") : personal ? $t("Use your own models in workspaces you own.") : $t("Choose the models your server can use for contextual chat.")}</p></div>${canManage ? `<button class="btn primary" id="add-provider">${$t("+ Add provider")}</button>` : ""}</div>
     <div class="panel ai-notice"><h2>${$t("Your context, your choice")}</h2><p>${$t("Chat sends the question, recent conversation, and permitted notes and records from the selected scope to your chosen provider. Files attached to a question are sent with that question only, and are not stored. With “No context”, no notes are sent. Provider usage may incur API charges.")}</p><p>${localMode ? $t("Private credentials are encrypted on this computer and are never synced to a Minerva server. Requests go directly to your chosen provider. ChatGPT sign-in uses eligible subscription allowances, separately from API billing.") : $t("API keys are encrypted on the server and never returned to this page. ChatGPT subscriptions do not supply OpenAI API credits. These settings are separate from external MCP connections.")}</p></div>
-    <div class="ai-provider-grid">${providers.map((p) => `<section class="panel ai-provider"><span class="pill">${esc(presets[p.kind]?.label || p.kind)}</span><h2>${esc(p.name)}</h2><p>${esc(p.model)}</p><small>${esc(p.endpoint)}</small><p>${localMode ? $t("Private · this computer only") : $t("Available to server members · key stored{value} · answers up to {date} tokens", { value: p.web_search ? $t(" · web search on") : "", date: Number(p.max_tokens || 4096).toLocaleString() })}</p>${data.user.admin ? `<div class="ai-provider-actions"><button class="btn" data-edit-provider="${p.id}">${$t("Edit")}</button>${p.kind === "chatgpt" ? `<button class="btn" data-signout-provider="${p.id}">${$t("Sign out of ChatGPT")}</button>` : ""}<button class="btn danger" data-remove-provider="${p.id}">${$t("Remove provider")}</button></div>` : ""}</section>`).join("") || `<div class="empty"><h3>${$t("No providers configured")}</h3><p>${localMode ? $t("Add your own model or continue with ChatGPT to enable private AI.") : $t("A server administrator can add a model and API key to enable chat.")}</p></div>`}</div></section>`;
+    <div class="ai-provider-grid">${providers.map((p) => `<section class="panel ai-provider"><span class="pill">${esc(presets[p.kind]?.label || p.kind)}</span><h2>${esc(p.name)}</h2><p>${esc(p.model)}</p><small>${esc(p.endpoint)}</small><p>${localMode ? $t("Private · this computer only") : personal ? $t("Private to your account") : $t("Available to server members · key stored{value} · answers up to {date} tokens", { value: p.web_search ? $t(" · web search on") : "", date: Number(p.max_tokens || 4096).toLocaleString() })}</p>${canManage ? `<div class="ai-provider-actions"><button class="btn" data-edit-provider="${p.id}">${$t("Edit")}</button>${p.kind === "chatgpt" ? `<button class="btn" data-signout-provider="${p.id}">${$t("Sign out of ChatGPT")}</button>` : ""}<button class="btn danger" data-remove-provider="${p.id}">${$t("Remove provider")}</button></div>` : ""}</section>`).join("") || `<div class="empty"><h3>${$t("No providers configured")}</h3><p>${localMode ? $t("Add your own model or continue with ChatGPT to enable private AI.") : personal ? $t("Add a provider to use your own account for AI requests.") : $t("A server administrator can add a model and API key to enable chat.")}</p></div>`}</div></section>`;
   // Adds a provider, or edits `existing`. The stored key is never shown: an
   // empty key field keeps it, and pointing it at another server needs it again.
   const providerForm = (existing = null) => {
     const modal = $("#modal");
     const p = existing || { kind: "openai", endpoint: presets.openai.endpoint };
-    modal.innerHTML = `<form id="provider-form"><h2>${existing ? $t("Edit AI provider") : $t("Add an AI provider")}</h2><p>${localMode ? $t("This private profile is stored on this computer. Use the personal workspace or an offline copy to send requests directly to your own model.") : $t("This profile is available to server members. Requests use this API key and its billing account.")}</p><label>${$t("Provider")}<select name="kind">${Object.entries(
+    modal.innerHTML = `<form id="provider-form"><h2>${existing ? $t("Edit AI provider") : $t("Add an AI provider")}</h2><p>${localMode ? $t("This private profile is stored on this computer. Use the personal workspace or an offline copy to send requests directly to your own model.") : personal ? $t("This profile uses your provider account and is available in workspaces you own.") : $t("This profile is available to server members. Requests use this API key and its billing account.")}</p><label>${$t("Provider")}<select name="kind">${Object.entries(
       presets,
     )
-      .filter(([k]) => k !== "chatgpt" || localMode)
+      .filter(([k]) => k !== "chatgpt" || personal)
+      .filter(([k]) => k !== "compatible" || localMode || !personal)
       .map(
         ([k, preset]) =>
-          `<option value="${k}" ${k === p.kind ? "selected" : ""}>${esc(preset.label)}</option>`,
+          `<option value="${k}" ${k === p.kind ? "selected" : ""} ${k === "chatgpt" && !chatgpt?.available && k !== p.kind ? "disabled" : ""}>${k === "chatgpt" ? $t("ChatGPT (subscription)") : esc(preset.label)}</option>`,
       )
       .join(
         "",
-      )}</select></label><label>${$t("Profile name")}<input name="name" maxlength="200" placeholder="${$t("e.g. Team assistant")}" value="${esc(p.name || "")}" required></label><label>${$t("API base URL")}<input name="endpoint" type="url" value="${esc(p.endpoint || "")}" required></label><label>${$t("Model ID")}<input name="model" list="provider-models" placeholder="${$t("Exact model ID from your provider")}" maxlength="200" value="${esc(p.model || "")}" required></label><datalist id="provider-models"></datalist><div id="openrouter-setup" hidden><button type="button" class="btn" id="discover-models">${$t("Load available models and tools")}</button><p id="discovery-status" role="status"></p><p id="model-capabilities" class="hint"></p><fieldset><legend>${$t("Allowed server tools")}</legend>${serverTools
+      )}</select></label>${personal && !chatgpt?.available ? `<p class="hint">${$t("ChatGPT sign-in is not configured on this server")}</p>` : ""}<label>${$t("Profile name")}<input name="name" maxlength="200" placeholder="${$t("e.g. Team assistant")}" value="${esc(p.name || "")}" required></label><label>${$t("API base URL")}<input name="endpoint" type="url" value="${esc(p.endpoint || "")}" required></label><label>${$t("Model ID")}<input name="model" list="provider-models" placeholder="${$t("Exact model ID from your provider")}" maxlength="200" value="${esc(p.model || "")}" required></label><datalist id="provider-models"></datalist><div id="openrouter-setup" hidden><button type="button" class="btn" id="discover-models">${$t("Load available models and tools")}</button><p id="discovery-status" role="status"></p><p id="model-capabilities" class="hint"></p><fieldset><legend>${$t("Allowed server tools")}</legend>${serverTools
       .filter(([id]) => id !== "minerva:shell" || localMode)
       .map(
         ([id, label]) =>
@@ -74,7 +82,7 @@ export async function renderAISettings({
       )}</fieldset><p class="hint">${$t("OpenRouter tools run remotely and incur additional charges. Availability depends on the model, route and region. Fusion requires Web Search and Web Fetch. Hosted Shell runs remotely, not on this computer.")}</p></div><label class="checkbox-label"><input type="checkbox" name="web_search" ${p.web_search ? "checked" : ""}>${$t("Allow web search")}</label><p class="hint web-search-hint"></p><label>${$t("Max answer length (tokens)")}<input name="max_tokens" type="number" min="256" max="131072" step="256" value="${esc(String(p.max_tokens || 4096))}" required></label><p class="hint">${$t("Thinking models (Qwen, DeepSeek R1…) also spend these tokens reasoning: give them 16384 or more, within the model's context window. 4096 suits most cloud models and keeps costs predictable.")}</p><label>${$t("API key")}<input name="api_key" type="password" autocomplete="new-password" maxlength="4096" ${existing ? 'placeholder="Leave empty to keep the stored key"' : "required"}></label>${existing ? `<p class="stored-key-hint">${$t("The stored key is kept unless you enter a new one. Changing the API base URL to another server requires entering the key again.")}</p>` : ""}<p class="endpoint-hint">${$t("Use the provider’s API base URL, or the address of a self-hosted or compatible server. Questions and permitted note content are sent there, so use HTTPS unless the server is on a trusted network. Keep a backup of the server’s .ai-key file alongside the database.")}</p><div class="form-error" role="alert"></div><footer><button type="button" class="btn" id="cancel-provider">${$t("Cancel")}</button><button class="btn primary" type="submit">${$t("Save provider")}</button></footer></form>`;
     let oauthFlow = null;
     let oauthTimer = null;
-    if (localMode) {
+    if (localMode || chatgpt?.available || existing?.kind === "chatgpt") {
       const keyLabel = $("input[name=api_key]", modal).closest("label");
       keyLabel.insertAdjacentHTML(
         "beforebegin",
@@ -127,15 +135,35 @@ export async function renderAISettings({
           oauthFlow = result.flow_id;
           const expectedFlow = oauthFlow;
           const status = $("#chatgpt-status", modal);
-          status.innerHTML = `<a class="btn primary" href="${esc(result.url)}">${$t("Open ChatGPT sign-in in your browser")}</a><p>${$t("Waiting for sign-in. Return here after approving access.")}</p>`;
+          status.innerHTML = `<a class="btn primary" href="${esc(result.url)}" ${localMode ? "" : 'target="_blank" rel="noopener noreferrer"'}>${$t("Open ChatGPT sign-in in your browser")}</a><p>${$t("Waiting for sign-in. Return here after approving access.")}</p>`;
           const poll = async () => {
             if (oauthFlow !== expectedFlow || !modal.open) return;
             try {
               const state = await api(`ai/chatgpt/flows/${oauthFlow}`);
               if (oauthFlow !== expectedFlow || !modal.open) return;
+              if (state.status === "confirm") {
+                status.innerHTML = `<label>${$t("ChatGPT confirmation code")}<input id="chatgpt-confirmation" autocomplete="off"></label><button type="button" class="btn primary" id="chatgpt-finish">${$t("Connect account")}</button><p id="chatgpt-finish-error" role="alert"></p>`;
+                const finish = $("#chatgpt-finish", modal);
+                finish.onclick = async () => {
+                  finish.disabled = true;
+                  try {
+                    await api(`ai/chatgpt/flows/${expectedFlow}`, "POST", {
+                      confirmation: $("#chatgpt-confirmation", modal).value.trim(),
+                    });
+                    if (oauthFlow !== expectedFlow || !modal.open) return;
+                    clear();
+                    await renderAISettings({ api, esc, data, error, localMode, personal });
+                  } catch (err) {
+                    if (oauthFlow !== expectedFlow || !modal.open) return;
+                    $("#chatgpt-finish-error", modal).textContent = err.message;
+                    finish.disabled = false;
+                  }
+                };
+                return;
+              }
               if (state.status === "connected") {
                 clear();
-                await renderAISettings({ api, esc, data, error, localMode });
+                await renderAISettings({ api, esc, data, error, localMode, personal });
                 return;
               }
               if (state.status === "failed")
@@ -201,7 +229,7 @@ export async function renderAISettings({
       key.required = !existing && !oauth && auth?.value !== "none";
       key.closest("label").hidden = oauth || auth?.value === "none";
       if (oauth || auth?.value === "none") key.value = "";
-      $("input[name=endpoint]", modal).readOnly = oauth;
+      $("input[name=endpoint]", modal).readOnly = oauth || (personal && !localMode);
       $("input[name=endpoint]", modal).closest("label").hidden = oauth;
       $("input[name=model]", modal).closest("label").hidden =
         oauth && existing?.kind !== "chatgpt";
@@ -259,7 +287,7 @@ export async function renderAISettings({
         "Loading models and tools…",
       );
       try {
-        const result = await api("ai/providers/discover", "POST", values);
+        const result = await api(`${profilePath}/discover`, "POST", values);
         if (
           !form.isConnected ||
           $("#provider-form", modal) !== form ||
@@ -312,7 +340,7 @@ export async function renderAISettings({
         api(`ai/chatgpt/flows/${oauthFlow}`, "DELETE").catch(() => {});
       oauthFlow = null;
       clearTimeout(oauthTimer);
-      if (localMode) $("#chatgpt-connect", modal).disabled = false;
+      if ($("#chatgpt-connect", modal)) $("#chatgpt-connect", modal).disabled = false;
       discoveryGeneration++;
       models = [];
       $("#provider-models", modal).innerHTML = "";
@@ -341,10 +369,10 @@ export async function renderAISettings({
             ? values.server_tools.includes("openrouter:web_search")
             : values.web_search;
         values.max_tokens = Number(values.max_tokens);
-        if (existing) await api(`ai/providers/${existing.id}`, "PATCH", values);
-        else await api("ai/providers", "POST", values);
+        if (existing) await api(`${profilePath}/${existing.id}`, "PATCH", values);
+        else await api(profilePath, "POST", values);
         clear();
-        await renderAISettings({ api, esc, data, error, localMode });
+        await renderAISettings({ api, esc, data, error, localMode, personal });
       } catch (err) {
         $(".form-error", modal).textContent = err.message;
         button.disabled = false;
@@ -402,11 +430,11 @@ export async function renderAISettings({
                 );
             }
             await api(
-              `ai/providers/${button.dataset.removeProvider}`,
+              `${profilePath}/${button.dataset.removeProvider}`,
               "DELETE",
             );
             modal.close();
-            await renderAISettings({ api, esc, data, error, localMode });
+            await renderAISettings({ api, esc, data, error, localMode, personal });
           } catch (err) {
             error(err);
           }
@@ -434,63 +462,64 @@ export async function renderAIChat({
 }) {
   const epoch = generation;
   const [providers, history] = await Promise.all([
-    api("ai/providers"),
+    api(`ai/providers?workspace_id=${encodeURIComponent(workspaceId || "")}`),
     api("ai/chats"),
   ]);
   if (epoch !== generation) return;
   let chat = null,
     running = false;
-  // A docked chat (a tab beside a note) stays on its one context.
-  const scopeOptions = docked
-    ? [
-        {
-          kind: initialScope.kind,
-          id: initialScope.id,
-          label: `${initialScope.kind === "note" ? "Note" : "Folder"} · ${dockedTitle}`,
-        },
-      ]
-    : [
-        // A plain question by default: nothing from the notes is sent.
-        { kind: "none", id: "", label: "No context · just ask" },
-        {
-          kind: "workspace",
-          id: workspaceId,
-          label:
-            "Workspace · " +
-            (data.workspaces.find((w) => w.id === workspaceId)?.name || ""),
-        },
-        ...data.folders
-          .filter((f) => f.workspace_id === workspaceId)
-          .map((f) => ({
-            kind: "folder",
-            id: f.id,
-            label: "Folder · " + f.name,
-          })),
-        ...data.notes
-          .filter(
-            (n) =>
-              !n.trashed &&
-              data.folders.some(
-                (f) => f.id === n.folder_id && f.workspace_id === workspaceId,
-              ),
-          )
-          .map((n) => ({ kind: "note", id: n.id, label: "Note · " + n.title })),
-      ];
-  const chosen = scopeOptions.findIndex(
-    (s) => s.kind === initialScope?.kind && s.id === initialScope?.id,
-  );
+  const noContext = { kind: "none", id: "", name: $t("No context") };
+  const folders = new Map(data.folders.map((folder) => [folder.id, folder]));
+  const folderPath = (id) => {
+    const names = [];
+    const seen = new Set();
+    for (let folder = folders.get(id); folder && !seen.has(folder.id); folder = folders.get(folder.parent_id)) {
+      seen.add(folder.id);
+      names.unshift(folder.name);
+    }
+    return names.join(" / ");
+  };
+  const kindLabel = {
+    workspace: $t("Workspace"),
+    folder: $t("Folder"),
+    note: $t("Note"),
+  };
+  const sameScope = (a, b) => a?.kind === b?.kind && a?.id === b?.id;
+  const scopeOptions = docked ? [] : [
+    noContext,
+    { kind: "workspace", id: workspaceId, name: data.workspaces.find((w) => w.id === workspaceId)?.name || kindLabel.workspace },
+    ...data.folders.filter((folder) => folder.workspace_id === workspaceId).map((folder) => ({
+      kind: "folder", id: folder.id, name: folder.name, path: folderPath(folder.parent_id),
+    })),
+    ...data.notes.filter((note) => !note.trashed && folders.get(note.folder_id)?.workspace_id === workspaceId).map((note) => ({
+      kind: "note", id: note.id, name: note.title || $t("Untitled"), path: folderPath(note.folder_id),
+    })),
+  ];
+  const namedScope = (scope) => {
+    if (!scope || scope.kind === "none") return noContext;
+    const known = scopeOptions.find((option) => sameScope(option, scope));
+    if (known) return known;
+    const item = scope.kind === "note"
+      ? [...data.notes, ...(data.shared_notes || [])].find((note) => note.id === scope.id)
+      : scope.kind === "folder" ? folders.get(scope.id) : data.workspaces.find((w) => w.id === scope.id);
+    return { ...scope, name: item?.title || item?.name || $t("Unavailable context") };
+  };
+  const scopeLabel = (scope) => {
+    const context = namedScope(scope);
+    return context.kind === "none" ? context.name : `${kindLabel[context.kind]} · ${context.name}`;
+  };
+  let selectedScope = docked ? initialScope : namedScope(initialScope);
+  const scope = () => ({ kind: selectedScope.kind, id: selectedScope.id });
   $("#breadcrumb").textContent = $t("AI chat");
   $("#content").innerHTML =
-    `<section class="page ai-page ${docked ? "docked" : ""}">${docked ? `<div class="page-heading ai-docked-heading"><h1><span class="chat-avatar" aria-hidden="true">✳</span>${esc(dockedTitle)}</h1><div class="ai-heading-actions"><button class="btn" id="ai-history-toggle" aria-expanded="false" aria-controls="ai-history">${$t("History")}</button><button class="btn" id="ai-settings">${$t("Providers")}</button></div></div>` : `<div class="eyebrow">${$t("ANSWERS, FROM ANYTHING YOU SHARE")}</div><div class="page-heading"><div><h1>${$t("Ask anything")}</h1><p class="subtitle">${$t("A plain question, or one about your notes. Attach photos, scans and documents to have them read.")}</p></div><button class="btn" id="ai-settings">${$t("Provider settings")}</button></div>`}<div class="ai-layout"><aside class="panel ai-history" id="ai-history" ${docked ? "hidden" : ""}><button class="btn" id="new-chat">${$t("+ New conversation")}</button><h3>${$t("Your conversations")}</h3><div id="chat-history"></div></aside><section class="panel ai-conversation"><div class="ai-controls"><label>${$t("Context")}<select id="chat-scope">${scopeOptions.map((s, i) => `<option value="${i}" ${i === Math.max(0, chosen) ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select></label><label>${$t("Model")}<select id="chat-provider">${providers.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.model)}</option>`).join("") || `<option value="">${$t("No provider configured")}</option>`}</select></label></div><details class="ai-disclosure"><summary>${$t("What is sent to the model?")}</summary><p>${$t("Your question, the recent conversation, and any files you attach go to the selected provider. With a context, the permitted notes and records from it go too; with no context, none do. Context is capped; source coverage appears with each answer. Attached files are sent with that question only and are not stored. Replies may be inaccurate.")}</p></details><div id="chat-messages" class="chat-messages" aria-label="${$t("Conversation")}"><div class="empty"><h3>${$t("What would you like to understand?")}</h3><p>${$t("Ask a question, read a photo or a PDF, or pick a context to ask about your notes.")}</p></div></div><form id="chat-form" class="chat-composer"><label for="chat-question" class="sr-only">${$t("Your question")}</label><div id="chat-files" class="chat-files" hidden></div><div class="chat-input"><button type="button" class="chat-attach" id="chat-attach" title="${$t("Attach images or documents")}" aria-label="${$t("Attach images or documents")}" ${providers.length ? "" : "disabled"}>${CLIP}</button><input type="file" id="chat-file-input" multiple accept="${ACCEPT}" hidden><textarea id="chat-question" rows="1" maxlength="8000" placeholder="${docked ? $t("Ask about this note…") : $t("Ask anything…")}" required ${providers.length ? "" : "disabled"}></textarea><button class="btn primary chat-send" id="send-chat" title="${$t("Send (Enter)")}" aria-label="${$t("Send")}" ${providers.length ? "" : "disabled"}>↑</button></div><div class="chat-compose-actions"><span id="chat-status" role="status">${providers.length ? $t("Enter to send · Shift+Enter for a new line · drop images or documents here") : $t("Configure a provider to begin.")}</span><button class="btn" id="stop-chat" type="button" disabled>${$t("Stop")}</button></div></form></section></div></section>`;
+    `<section class="page ai-page ${docked ? "docked" : ""}">${docked ? `<div class="page-heading ai-docked-heading"><h1><span class="chat-avatar" aria-hidden="true">✳</span>${esc(dockedTitle)}</h1><div class="ai-heading-actions"><button class="btn" id="ai-history-toggle" aria-expanded="false" aria-controls="ai-history">${$t("History")}</button><button class="btn" id="ai-settings">${$t("Providers")}</button></div></div>` : `<div class="eyebrow">${$t("ANSWERS, FROM ANYTHING YOU SHARE")}</div><div class="page-heading"><div><h1>${$t("Ask anything")}</h1><p class="subtitle">${$t("A plain question, or one about your notes. Attach photos, scans and documents to have them read.")}</p></div><div class="ai-heading-actions"><button class="btn mobile-chat-history" id="ai-history-toggle" aria-expanded="false" aria-controls="ai-history">${$t("History")}</button><button class="btn" id="ai-settings">${$t("Provider settings")}</button></div></div>`}<div class="ai-layout"><aside class="panel ai-history" id="ai-history" ${docked ? "hidden" : ""}><button class="btn" id="new-chat">${$t("+ New conversation")}</button><h3>${$t("Your conversations")}</h3><div id="chat-history"></div></aside><section class="panel ai-conversation"><div class="ai-controls"><div class="chat-context-field" ${docked ? "hidden" : ""}><span id="chat-scope-label">${$t("Context")}</span><button type="button" id="chat-scope" aria-haspopup="dialog" aria-labelledby="chat-scope-label chat-scope-value"><span id="chat-scope-value">${esc(scopeLabel(selectedScope))}</span><span aria-hidden="true">⌄</span></button></div><label>${$t("Model")}<select id="chat-provider">${providers.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.model)}</option>`).join("") || `<option value="">${$t("No provider configured")}</option>`}</select></label></div><details class="ai-disclosure"><summary>${$t("What is sent to the model?")}</summary><p>${$t("Your question, the recent conversation, and any files you attach go to the selected provider. With a context, the permitted notes and records from it go too; with no context, none do. Context is capped; source coverage appears with each answer. Attached files are sent with that question only and are not stored. Replies may be inaccurate.")}</p></details><div id="chat-messages" class="chat-messages" aria-label="${$t("Conversation")}"><div class="empty"><h3>${$t("What would you like to understand?")}</h3><p>${$t("Ask a question, read a photo or a PDF, or pick a context to ask about your notes.")}</p></div></div><form id="chat-form" class="chat-composer"><label for="chat-question" class="sr-only">${$t("Your question")}</label><div id="chat-files" class="chat-files" hidden></div><div class="chat-input"><button type="button" class="chat-attach" id="chat-attach" title="${$t("Attach images or documents")}" aria-label="${$t("Attach images or documents")}" ${providers.length ? "" : "disabled"}>${CLIP}</button><input type="file" id="chat-file-input" multiple accept="${ACCEPT}" hidden><textarea id="chat-question" rows="1" maxlength="8000" placeholder="${docked ? $t("Ask about this note…") : $t("Ask anything…")}" required ${providers.length ? "" : "disabled"}></textarea><button class="btn primary chat-send" id="send-chat" title="${$t("Send (Enter)")}" aria-label="${$t("Send")}" ${providers.length ? "" : "disabled"}>↑</button></div><div class="chat-compose-actions"><span id="chat-status" role="status">${providers.length ? $t("Enter to send · Shift+Enter for a new line · drop images or documents here") : $t("Configure a provider to begin.")}</span><button class="btn" id="stop-chat" type="button" disabled>${$t("Stop")}</button></div></form></section></div></section>`;
   $("#ai-settings").onclick = configure;
-  // Beside a note, past conversations open on demand.
   const historyToggle = $("#ai-history-toggle");
-  if (historyToggle)
-    historyToggle.onclick = () => {
-      const panel = $("#ai-history");
-      panel.hidden = !panel.hidden;
-      historyToggle.setAttribute("aria-expanded", String(!panel.hidden));
-    };
+  historyToggle.onclick = () => {
+    const open = historyToggle.getAttribute("aria-expanded") !== "true";
+    historyToggle.setAttribute("aria-expanded", String(open));
+    if (docked) $("#ai-history").hidden = !open;
+  };
   // The question box grows with its text; Enter sends, Shift+Enter breaks a line.
   const questionBox = $("#chat-question");
   const fit = () => {
@@ -504,36 +533,15 @@ export async function renderAIChat({
       $("#chat-form").requestSubmit();
     }
   });
-  const scope = () => {
-    const selected = scopeOptions[Number($("#chat-scope").value)];
-    return selected && { kind: selected.kind, id: selected.id };
-  };
-  // What a conversation is about, by name, wherever it is.
-  const scopeLabel = (scope) => {
-    const find = (list, id) => (list || []).find((x) => x.id === id);
-    if (scope.kind === "none") return "No context";
-    if (scope.kind === "workspace")
-      return `Workspace · ${find(data.workspaces, scope.id)?.name || "unavailable"}`;
-    if (scope.kind === "folder")
-      return `Folder · ${find(data.folders, scope.id)?.name || "unavailable"}`;
-    const n = find(data.notes, scope.id) || find(data.shared_notes, scope.id);
-    return `Note · ${n?.title || "unavailable"}`;
-  };
-  // The context select also offers a conversation's context from elsewhere.
-  const scopeIndex = (scope) => {
-    let i = scopeOptions.findIndex(
-      (s) => s.kind === scope.kind && s.id === scope.id,
-    );
-    if (i < 0) {
-      scopeOptions.push({ ...scope, label: scopeLabel(scope) });
-      i = scopeOptions.length - 1;
-      $("#chat-scope").insertAdjacentHTML(
-        "beforeend",
-        `<option value="${i}">${esc(scopeOptions[i].label)}</option>`,
-      );
-    }
-    return i;
-  };
+  function selectScope(context) {
+    if (sameScope(context, selectedScope)) return;
+    selectedScope = context;
+    $("#chat-scope-value").textContent = scopeLabel(context);
+    reset();
+  }
+  $("#chat-scope").onclick = () => openChatContextPicker(
+    scopeOptions, selectedScope, kindLabel, sameScope, selectScope, esc,
+  );
   const ago = (seconds) => {
     const minutes = Math.round((Date.now() / 1000 - seconds) / 60);
     if (minutes < 1) return $t("just now");
@@ -621,7 +629,8 @@ export async function renderAIChat({
             const loaded = await api(`ai/chats/${button.dataset.chat}`);
             if (epoch !== generation) return;
             chat = loaded;
-            $("#chat-scope").value = String(scopeIndex(chat.scope));
+            selectedScope = namedScope(chat.scope);
+            $("#chat-scope-value").textContent = scopeLabel(selectedScope);
             drawTurns();
             drawHistory();
           } catch (err) {
@@ -848,7 +857,6 @@ export async function renderAIChat({
     attach(pasted);
   });
   $("#new-chat").onclick = reset;
-  $("#chat-scope").onchange = reset;
   $("#stop-chat").onclick = () => controller?.abort();
   $("#chat-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -935,6 +943,7 @@ export async function renderAIChat({
           message: question,
           attachments,
           provider_id: $("#chat-provider").value,
+          workspace_id: workspaceId,
           revision: chat.turns.length,
         }),
         signal: controller.signal,
@@ -1053,6 +1062,69 @@ export async function renderAIChat({
     }
   };
   drawHistory();
+}
+
+function openChatContextPicker(options, selected, kindLabel, sameScope, choose, esc) {
+  const modal = $("#modal");
+  if (modal.open) return;
+  modal.innerHTML = `<div class="search-dialog chat-context-picker"><header class="search-dialog-header"><h2 id="chat-context-title">${$t("Choose chat context")}</h2><button type="button" class="search-close" aria-label="${$t("Close")}">×</button></header><div class="search-field"><input type="search" id="chat-context-search" aria-label="${$t("Search notes and folders")}" placeholder="${$t("Search notes and folders…")}" autocomplete="off" autofocus></div><div class="search-results" id="chat-context-results"></div><p class="search-status" role="status"></p></div>`;
+  modal.setAttribute("aria-labelledby", "chat-context-title");
+  modal.addEventListener("close", () => {
+    if (modal.getAttribute("aria-labelledby") === "chat-context-title")
+      modal.removeAttribute("aria-labelledby");
+  }, { once: true });
+  const input = $("#chat-context-search", modal);
+  const list = $("#chat-context-results", modal);
+  const status = $(".search-status", modal);
+  const normalize = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase();
+  const searchable = options.map((option) => ({
+    option,
+    text: normalize(`${option.name} ${option.path || ""} ${kindLabel[option.kind] || ""}`),
+  }));
+  let visible = [];
+  function draw() {
+    const words = normalize(input.value).trim().split(/\s+/);
+    const filtered = searchable.filter(({ text }) => words.every((word) => text.includes(word)));
+    visible = filtered.slice(0, 60).map(({ option }) => option);
+    list.innerHTML = visible.map((option, i) => {
+      const detail = [kindLabel[option.kind], option.path].filter(Boolean).join(" · ");
+      return `<button type="button" class="search-result" data-context="${i}" aria-pressed="${sameScope(option, selected)}"><span class="search-main"><strong class="search-title">${esc(option.name)}</strong>${detail ? `<span class="search-snippet">${esc(detail)}</span>` : ""}</span></button>`;
+    }).join("");
+    status.textContent = !visible.length ? $t("No results found.")
+      : filtered.length > visible.length ? $t("Refine your search to see more matches.") : "";
+  }
+  function select(index) {
+    const context = visible[index];
+    if (!context) return;
+    modal.close();
+    choose(context);
+  }
+  list.onclick = (event) => {
+    const button = event.target.closest("[data-context]");
+    if (button) select(Number(button.dataset.context));
+  };
+  $(".search-close", modal).onclick = () => modal.close();
+  input.oninput = draw;
+  input.onkeydown = (event) => {
+    if (event.isComposing || !visible.length) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      select(0);
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      list.firstElementChild.focus();
+    }
+  };
+  list.onkeydown = (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const button = event.target.closest("[data-context]");
+    if (!button) return;
+    event.preventDefault();
+    if (event.key === "ArrowDown") button.nextElementSibling?.focus();
+    else (button.previousElementSibling || input).focus();
+  };
+  draw();
+  modal.showModal();
 }
 
 const CLIP =

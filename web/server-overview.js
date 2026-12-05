@@ -5,6 +5,7 @@ export async function renderServerOverview({
   formDialog,
   refresh,
   error,
+  mailEnabled = true,
 }) {
   const root = document.querySelector("#content");
   const [stats, accounts] = await Promise.all([
@@ -40,7 +41,7 @@ export async function renderServerOverview({
       return `${colors[i % colors.length]} ${start}% ${at}%`;
     });
   const members = accounts.users.filter((u) => !u.admin && !u.disabled);
-  root.innerHTML = `<section class="page server-overview"><div class="eyebrow">${$t("SERVER HEALTH, AT A GLANCE")}</div><div class="page-heading"><div><h1>${$t("Server overview")}</h1><p class="subtitle">${$t("Manage people and capacity. Member content stays in their workspaces.")}</p></div></div><div class="server-stat-grid">${[
+  root.innerHTML = `<section class="page server-overview"><div class="eyebrow">${$t("SERVER HEALTH, AT A GLANCE")}</div><div class="page-heading"><div><h1>${$t("Server overview")}</h1><p class="subtitle">${$t("Manage people and capacity. Member content stays in their workspaces.")}</p></div></div>${mailEnabled ? "" : `<section class="panel server-mail-notice"><h2>${$t("Email is not set up")}</h2><p>${$t("This server cannot send email, so reminders reach no one's inbox and people cannot reset a forgotten password. Set MINERVA_SMTP_HOST and MINERVA_MAIL_FROM to turn email on (see the Email section of the setup guide).")}</p></section>`}<div class="server-stat-grid">${[
     ["Accounts", stats.total_users],
     ["Workspaces", stats.total_workspaces],
     ["Notes", stats.total_notes],
@@ -75,6 +76,7 @@ export async function renderServerOverview({
               formDialog,
               refresh,
               error,
+              mailEnabled,
             });
           },
           "Transfer workspace",

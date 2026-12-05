@@ -44,7 +44,14 @@ export function paneMessage(type, payload = {}) {
     );
 }
 
-export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
+export function createNoteTabs({
+  esc,
+  error,
+  onBrowse,
+  onPhoneBack,
+  onChange,
+  onGraph,
+}) {
   let tabs = [],
     active = null,
     secondary = null,
@@ -62,6 +69,34 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
   document.body.append(root);
   const requests = new Map();
   const group = crypto.randomUUID();
+  const phoneLayout = matchMedia("(max-width: 760px)");
+  const phoneBack = document.createElement("button");
+  phoneBack.className = "note-phone-back";
+  phoneBack.type = "button";
+  phoneBack.textContent = "←";
+  phoneBack.setAttribute("aria-label", $t("Back"));
+  phoneBack.onclick = async () => {
+    const current = tabs.find((tab) => tab.key === active);
+    if (!current || phoneBack.disabled) return;
+    phoneBack.disabled = true;
+    try {
+      const parent = tabs.find((tab) => tab.key === current.phoneParent);
+      await close(current.key);
+      if (parent) {
+        active = parent.key;
+        shown = true;
+        draw();
+      } else {
+        shown = false;
+        place();
+        await onPhoneBack();
+      }
+    } catch (err) {
+      error(err);
+    } finally {
+      phoneBack.disabled = false;
+    }
+  };
   function send(tab, type, payload = {}) {
     tab.frame.contentWindow?.postMessage(
       { channel: "minerva-host", type, ...payload },
@@ -82,6 +117,12 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
       return;
     }
     root.hidden = false;
+    const menu = top.querySelector(".mobile-menu");
+    if (menu && phoneBack.parentElement !== menu.parentElement)
+      menu.after(phoneBack);
+    const phoneTitle = top.querySelector(".phone-note-title");
+    if (phoneTitle)
+      phoneTitle.textContent = tabs.find((tab) => tab.key === active)?.title || "";
     document.body.classList.add("has-note-tabs");
     const rect = main.getBoundingClientRect(),
       bar = top.getBoundingClientRect();
@@ -98,9 +139,13 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
       content.inert = shown;
       content.style.visibility = shown ? "hidden" : "";
     }
-    const split = secondary && secondary !== active;
+    const split = secondary && secondary !== active && !phoneLayout.matches;
     for (const tab of tabs) {
-      const visible = shown && (tab.key === active || tab.key === secondary);
+      const visible =
+        shown && (tab.key === active || (split && tab.key === secondary));
+      strip
+        .querySelector(`[data-activate="${CSS.escape(tab.key)}"]`)
+        ?.setAttribute("aria-selected", String(visible));
       tab.frame.hidden = !visible;
       tab.loader.hidden = !visible || tab.loaded;
       const right = split && tab.key === secondary;
@@ -220,7 +265,12 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
   }
   /** Shows the tab `key` side by side with the tab `beside`, when both exist. */
   function pair(beside, key) {
-    if (beside && beside !== key && tabs.some((t) => t.key === beside)) {
+    if (
+      !phoneLayout.matches &&
+      beside &&
+      beside !== key &&
+      tabs.some((t) => t.key === beside)
+    ) {
       active = beside;
       secondary = key;
     }
@@ -238,12 +288,14 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
     chat = "",
     file = "",
     split = false,
+    phoneParent = null,
   }) {
     const key =
       origin + "|" + (chat ? `chat:${chat}` : file ? `file:${file}` : id);
     const previous = split && shown ? active : null;
     const existing = tabs.find((t) => t.key === key);
     if (existing) {
+      existing.phoneParent = phoneParent;
       if (block) {
         const deliver = () => send(existing, "show-block", { block });
         if (existing.ready) deliver();
@@ -291,12 +343,14 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
       id: chat || file ? "" : id,
       chat,
       file,
+      phoneParent,
       queue: [],
       origin,
       title,
       workspace,
       frame,
       loader,
+      phone: phoneLayout.matches,
       loaded: false,
       dirty: false,
       // A file has nothing to save and sends no "ready".
@@ -331,14 +385,19 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
   }
   /** Opens (or shows) a file, such as a PDF, side by side with the tab `beside`. */
   function openFile({ file, title, beside, origin = location.origin }) {
-    open({ origin, file, title: `📄 ${title}` });
+    open({
+      origin,
+      file,
+      title: `📄 ${title}`,
+      phoneParent: beside || (shown ? active : null),
+    });
     pair(beside, `${origin}|file:${file}`);
     shown = true;
     draw();
   }
   /** Opens (or shows) an AI chat tab side by side with the tab `beside`. */
   function openChat({ scope, title, beside, origin = location.origin }) {
-    open({ origin, chat: scope, title: `AI · ${title}` });
+    open({ origin, chat: scope, title: `AI · ${title}`, phoneParent: beside });
     pair(beside, `${origin}|chat:${scope}`);
     shown = true;
     draw();
@@ -371,6 +430,7 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
   }
   async function flushTab(tab) {
     if (tab.file) return;
+    if (tab.flushing) return tab.flushing;
     if (!tab.ready) {
       if (tab.dirty)
         throw new Error(
@@ -379,7 +439,7 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
       return;
     }
     const request = crypto.randomUUID();
-    await new Promise((resolve, reject) => {
+    tab.flushing = new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         requests.delete(request);
         reject(
@@ -391,18 +451,29 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
       requests.set(request, { tab, resolve, reject, timeout });
       send(tab, "flush", { request });
     });
+    try {
+      await tab.flushing;
+    } finally {
+      tab.flushing = null;
+    }
   }
   async function close(key) {
     const tab = tabs.find((t) => t.key === key);
     if (!tab) return;
     await flushTab(tab);
-    clearTimeout(tab.timer);
-    clearTimeout(tab.loadTimer);
-    tab.frame.remove();
-    tab.loader.remove();
-    tabs = tabs.filter((t) => t !== tab);
-    if (secondary === key) secondary = null;
-    if (active === key) active = secondary || tabs.at(-1)?.key;
+    removeTabs([tab]);
+  }
+  function removeTabs(removed) {
+    for (const tab of removed) {
+      clearTimeout(tab.timer);
+      clearTimeout(tab.loadTimer);
+      tab.frame.remove();
+      tab.loader.remove();
+      if (secondary === tab.key) secondary = null;
+    }
+    tabs = tabs.filter((tab) => !removed.includes(tab));
+    if (!tabs.some((tab) => tab.key === active))
+      active = secondary || tabs.at(-1)?.key;
     if (active === secondary) secondary = null;
     if (!tabs.length) shown = false;
     draw();
@@ -537,6 +608,17 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
       shown = false;
       place();
     },
+    async leavePhoneNotes() {
+      // Phone tabs have no tab strip to return to after navigating away.
+      const openedOnPhone = tabs.filter((tab) => tab.phone);
+      const current = tabs.find((tab) => shown && tab.key === active);
+      const toSave = new Set(openedOnPhone);
+      if (current) toSave.add(current);
+      await Promise.all([...toSave].map(flushTab));
+      shown = false;
+      if (openedOnPhone.length) removeTabs(openedOnPhone);
+      else place();
+    },
     async flush() {
       await Promise.all(tabs.map(flushTab));
     },
@@ -549,20 +631,7 @@ export function createNoteTabs({ esc, error, onBrowse, onChange, onGraph }) {
       const gone = tabs.filter(
         (t) => t.origin === origin && t.id && !t.chat && !kept.has(t.id) && (!considered || considered.has(t.id)),
       );
-      if (!gone.length) return;
-      for (const tab of gone) {
-        clearTimeout(tab.timer);
-        clearTimeout(tab.loadTimer);
-        tab.frame.remove();
-        tab.loader.remove();
-        if (secondary === tab.key) secondary = null;
-      }
-      tabs = tabs.filter((t) => !gone.includes(t));
-      if (!tabs.some((t) => t.key === active))
-        active = secondary || tabs.at(-1)?.key;
-      if (active === secondary) secondary = null;
-      if (!tabs.length) shown = false;
-      draw();
+      if (gone.length) removeTabs(gone);
     },
     async clear() {
       await Promise.all(tabs.map(flushTab));

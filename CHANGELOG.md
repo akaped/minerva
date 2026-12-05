@@ -10,7 +10,72 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-05
+
 ### Added
+
+- Use the phone's back button to step back through the app: it closes dialogs, the menu and open notes, then returns to earlier pages, instead of closing the app.
+
+### Changed
+
+- Color the phone's status bar to match the light, dark or plugin theme, and draw the bottom menu behind the gesture bar, so both blend into the installed app.
+- Make text 2px smaller on phones, where the enlarged text crowded the screen.
+- Tell administrators on the Server overview when email is not set up, instead of telling everyone on the Reminders page.
+- Drop the description from the Reminders page and keep its buttons on screen on phones.
+
+## [0.9.1] - 2026-12-03
+
+### Changed
+
+- Enlarge text across the website, web app and public pages, scale interface icons to match, and widen the sidebar so workspace names still fit.
+
+## [0.9.0] - 2026-11-25
+
+### Added
+
+- Add contextual slash commands for inline formatting in existing blocks and five editable slide layouts for Presentation mode.
+- Add `/remind` to insert a date and time that appears under Reminders → From notes.
+
+### Changed
+
+- Add bottom navigation, quick note creation, and a compact header on phones.
+- Align publishing options with their radio buttons in the Share dialog.
+
+### Fixed
+
+- Apply the selected PDF template when exporting a note and show a preview before export.
+- Keep a shared block with the person editing it first until they leave the block.
+
+### Security
+
+- Update Markdown rendering, HTML sanitization, SMTP, SQLite, URL parsing, and desktop cookie dependencies to patched versions.
+- Update the transitive Hono dependencies used by the MCP test tooling.
+
+## [0.8.1] - 2026-11-25
+
+- Add account-owned AI providers under User settings, including ChatGPT sign-in on configured servers.
+- Let users edit their name and choose a preset avatar or upload a profile photo.
+- Add an interactive 3D workspace graph alongside the 2D view.
+- Improve the desktop and mobile layouts for Flashcards, AI chat, search, Journal, and note tabs.
+- Reorder Overview widgets by dragging and let them adapt to available space.
+- Add a desktop sidebar toggle and a full-width navigation menu on phones.
+- Build release packages and container images locally before publishing to GitHub.
+
+## [0.8.0] - 2026-11-23
+
+### Added
+
+- **Import from Docmost:** choose a Docmost space or page export (Markdown, with attachments). Pages keep their hierarchy, links between them, pictures and files, emoji icons and creation dates; Docmost's callouts become Minerva's callouts and its toggles keep their summary and contents.
+- **Comments in offline copies:** the desktop app's offline copies now keep a note's comment threads, so you can read, start, reply to, edit, resolve and delete comments without a network. They sync both ways: replies written offline and on the server at the same time both survive, and comments you write offline are yours on the server too (mentions are emailed when they arrive there). Threads written before this version reach new copies as well. Needs this version on both the server and the desktop app; an older server lists them as refused.
+
+## [0.7.0] - 2026-11-18
+
+### Added
+
+- **Web clipper** for Firefox and Chrome (and Edge, Brave…): save the article of the page you are reading (as Firefox's Reader View finds it), a selection, a link or a picture as a new note, in the folder and with the tags you choose. Right-click menus clip straight into the folder used last. **Connect** signs in through Minerva, with your password, two-factor code or single sign-on, and gives the extension a token that can only list folders and add notes; revoke it under Personal API tokens. Build it with `npm run build:clipper`; see `docs/clipper.md`.
+- Pasted HTML now writes list markers as Minerva does (`- item`, not `-   item`).
+
+- **Single sign-on:** sign in with your organization's OpenID Connect provider (Keycloak, Authentik, Google Workspace, Entra ID, …), from the web app or the desktop app, which signs in through the system browser. The first sign-in finds the account by verified email, then binds it to the provider's permanent ID. Administrator accounts are linked only from Account security, never by email. Administrators can create member accounts on first sign-in for listed email domains, require single sign-on for everyone but themselves, and unlink accounts. Off unless `MINERVA_OIDC_ISSUER` and `MINERVA_OIDC_CLIENT_ID` are set; see `docs/setup.md`.
 
 - **Desktop release builds:** GitHub Actions packages Linux, Windows and universal macOS clients on relevant main-branch pushes or manual runs; versioned releases reuse the same builds.
 
@@ -45,6 +110,22 @@ turns that section into the next version.
 - **Working offline in the installed app:** notes kept on the device can now be edited without a connection; the changes are kept (even if the app is closed) and merged with everyone else's when you are back online. Account → This device can keep every note of a workspace at once, files (PDFs, sound, documents) are kept too, and files shared from other apps go into the quick note as attachments.
 - **Reminder notifications:** Account → This device → **Notify me of reminders on this device** shows a notification when a reminder is due (besides the email, and also on servers without email); a click opens it.
 - **Faster on large servers:** opening and editing notes take about half the time on servers with thousands of notes, and searching or previewing a block no longer goes through saving. `docs/storage.md` has the measurements, and the way to relational tables and PostgreSQL.
+
+### Changed
+
+- **Only a workspace's owner chooses who has access** to it and its folders; editors still manage folders, notes, the journal, sites and note sharing.
+- **Inviting to a workspace is by email.** The share dialog no longer lists every account on the server: the owner types the email of someone's account, and is offered the people they already share a workspace with.
+- **Deleting a folder** needs edit access to the whole workspace, as adding, renaming and moving folders do; someone given one folder can no longer delete it.
+
+### Security
+
+- **Nobody can lock everyone out of signing in.** The server-wide limit of 300 sign-ins a minute is gone. Wrong passwords are now limited per account and per client address (10 per account from one address, 30 from one address, 100 per account in all), successful sign-ins do not count, and passwords are checked without holding up other requests. Behind a proxy, set `MINERVA_CLIENT_IP_HEADER` (see `docs/setup.md`). Two-factor, single sign-on codes and password-reset links follow the same rules.
+- **Password and code checks by a signed-in account are limited** to 10 a minute (changing the password, turning off or renewing two-factor authentication), so a stolen session cannot guess the password.
+- **Session cookies are HTTPS only whenever `MINERVA_PUBLIC_URL` is an `https://` address**, without setting `MINERVA_SECURE_COOKIE=1`; set it to `0` to opt out.
+- **A new password revokes API tokens and MCP connections**, not only sessions, so a token made by whoever knew the old password stops working.
+- **Nobody can list the server's accounts.** Members, including those created by single sign-on for a whole domain, see only the people of their own workspaces.
+- **Imports are unpacked two at a time** (each may use up to 1 GiB of memory), and **Anki collections are read with SQLite's defensive settings**, so a crafted file cannot run the SQL stored in its schema.
+- **Synced notes can no longer claim another workspace's database record** as their page, which let them read its name and take its page.
 
 ## [0.6.0] - 2026-11-03
 
