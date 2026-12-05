@@ -10,6 +10,8 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-05
+
 ### Added
 
 - Use the phone's back button to step back through the app: it closes dialogs, the menu and open notes, then returns to earlier pages, instead of closing the app.
