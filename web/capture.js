@@ -4,6 +4,7 @@
  * captures wait on the device and are sent when it is back.
  */
 import { $t, $tn, serverMessage } from "./i18n.js";
+import { syncThemeColor } from "./theme-color.js";
 import {
   sharedText,
   noteFrom,
@@ -44,6 +45,7 @@ try {
   document.documentElement.dataset.theme = base;
   document.documentElement.style.colorScheme = base;
 } catch {}
+syncThemeColor();
 
 async function api(path, method = "GET", body) {
   const r = await fetch("/api/v1/" + path, {

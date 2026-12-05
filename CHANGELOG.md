@@ -16,6 +16,7 @@ turns that section into the next version.
 
 ### Changed
 
+- Color the phone's status bar to match the light, dark or plugin theme, and draw the bottom menu behind the gesture bar, so both blend into the installed app.
 - Make text 2px smaller on phones, where the enlarged text crowded the screen.
 - Tell administrators on the Server overview when email is not set up, instead of telling everyone on the Reminders page.
 - Drop the description from the Reminders page and keep its buttons on screen on phones.

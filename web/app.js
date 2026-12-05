@@ -13,6 +13,7 @@ import { bindProfileFields, profileAvatar, profileFields } from "./account-profi
 import { renderServerOverview } from "./server-overview.js";
 import { renderFlashcards } from "./flashcards.js";
 import { renderReminders } from "./reminders.js";
+import { syncThemeColor } from "./theme-color.js";
 import { pluginDialog } from "./plugin-commands.js";
 import { createYouTubeEmbeds } from "./youtube.js";
 import {
@@ -166,6 +167,7 @@ function applyTheme() {
       link = document.createElement("link");
       link.id = "theme-plugin";
       link.rel = "stylesheet";
+      link.onload = syncThemeColor;
       document.head.append(link);
     }
     if (link.getAttribute("href") !== href) link.setAttribute("href", href);
@@ -173,6 +175,7 @@ function applyTheme() {
     delete root.dataset.variant;
     link?.remove();
   }
+  syncThemeColor();
 }
 function setTheme(id) {
   store("minerva.theme", id);
