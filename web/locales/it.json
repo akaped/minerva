@@ -1015,7 +1015,6 @@
   "Select at least one nonempty section.": "Seleziona almeno una sezione non vuota.",
   "Reminders": "Promemoria",
   "NOTHING IMPORTANT SLIPS BY": "NIENTE DI IMPORTANTE TI SFUGGE",
-  "Everything coming up in this workspace: its reminders, shared with everyone in it, and every ⏰ time written in its notes.": "Tutto ciò che arriva in questo spazio di lavoro: i suoi promemoria, condivisi con tutti, e ogni ora ⏰ scritta nelle sue note.",
   "The email for this time was sent to everyone in the workspace": "L’email per quest’ora è stata inviata a tutti nello spazio di lavoro",
   "✉ Sent": "✉ Inviato",
   "You get this block by email": "Ricevi questo blocco via email",
@@ -1027,7 +1026,6 @@
   "See your reminders in Google Calendar, Apple Calendar, Outlook or Thunderbird": "Vedi i tuoi promemoria in Google Calendar, Calendario di Apple, Outlook o Thunderbird",
   "📅 Add to your calendar": "📅 Aggiungi al tuo calendario",
   "+ New reminder": "+ Nuovo promemoria",
-  "This server does not send email, so reminders are only shown here. Come back to this page to see what is due.": "Questo server non invia email, quindi i promemoria sono mostrati solo qui. Torna su questa pagina per vedere cosa scade.",
   "Categories": "Categorie",
   "Past times in notes": "Ore passate nelle note",
   "Done.": "Fatto.",
@@ -2455,5 +2453,8 @@
   "Choose a supported personal AI provider": "Scegli un fornitore di IA personale supportato",
   "Personal profiles on the server must use the official provider URL": "I profili personali sul server devono usare l’URL ufficiale del fornitore",
   "ChatGPT sign-in is not configured on this server": "L’accesso con ChatGPT non è configurato su questo server",
-  "Enter the confirmation code shown after ChatGPT sign-in": "Inserisci il codice di conferma mostrato dopo l’accesso con ChatGPT"
+  "Enter the confirmation code shown after ChatGPT sign-in": "Inserisci il codice di conferma mostrato dopo l’accesso con ChatGPT",
+  "Email is not set up": "L'email non è configurata",
+  "This server cannot send email, so reminders reach no one's inbox and people cannot reset a forgotten password. Set MINERVA_SMTP_HOST and MINERVA_MAIL_FROM to turn email on (see the Email section of the setup guide).": "Questo server non può inviare email, quindi i promemoria non arrivano nella casella di nessuno e chi dimentica la password non può reimpostarla. Imposta MINERVA_SMTP_HOST e MINERVA_MAIL_FROM per attivare l'email (vedi la sezione Email della guida all'installazione).",
+  "Press back again to close Minerva": "Premi di nuovo indietro per chiudere Minerva"
 }

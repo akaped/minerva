@@ -10,6 +10,16 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+### Added
+
+- Use the phone's back button to step back through the app: it closes dialogs, the menu and open notes, then returns to earlier pages, instead of closing the app.
+
+### Changed
+
+- Make text 2px smaller on phones, where the enlarged text crowded the screen.
+- Tell administrators on the Server overview when email is not set up, instead of telling everyone on the Reminders page.
+- Drop the description from the Reminders page and keep its buttons on screen on phones.
+
 ## [0.9.1] - 2026-12-03
 
 ### Changed

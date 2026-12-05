@@ -1331,6 +1331,7 @@ async function resolveRecord(c, choice) {
   else await api(`databases/${db.id}/rows/${copy.id}`, "DELETE");
 }
 function login() {
+  forgetPlaces();
   stopAI();
   stopLive();
   note = null;
@@ -1659,7 +1660,14 @@ function adminShell() {
     renderAISettings({ api, esc, data, error, localMode }).catch(error);
   else if (view === "account") renderAccount().catch(error);
   else
-    renderServerOverview({ api, esc, formDialog, refresh, error }).catch(error);
+    renderServerOverview({
+      api,
+      esc,
+      formDialog,
+      refresh,
+      error,
+      mailEnabled,
+    }).catch(error);
 }
 /**
  * Shares a workspace: invite members of this server, change each person's
@@ -2012,7 +2020,94 @@ async function navigate(v, f = null) {
   view = v;
   await refresh();
   shell();
+  placeShown();
 }
+/*
+ * The phone's back button (and the browser's) steps back through the app
+ * instead of closing it. The app keeps one history entry of its own above the
+ * page; going back pops it, and the app takes one step back and adds it again:
+ * it closes an open dialog, then the menu, then the open note, then returns to
+ * the pages shown before, and at last to the overview. From there, back closes
+ * the app. The entry is added when the person touches the page, as browsers
+ * skip entries a page adds on its own.
+ */
+const backPlaces = [];
+let shownPlace = null,
+  goingBack = false,
+  backArmed = false;
+/** Notes the page just shown, so back can return to the one before. */
+function placeShown() {
+  const place = { workspaceId, view, folderId };
+  const same =
+    shownPlace &&
+    Object.keys(place).every((k) => place[k] === shownPlace[k]);
+  if (shownPlace && !same && !goingBack) {
+    backPlaces.push(shownPlace);
+    if (backPlaces.length > 50) backPlaces.shift();
+  }
+  shownPlace = place;
+}
+function forgetPlaces() {
+  backPlaces.length = 0;
+  shownPlace = null;
+}
+const backApplies = () =>
+  !isPane && !shareMode && !!data?.user && !!$(".app-shell");
+function armBack() {
+  if (backArmed || !backApplies()) return;
+  window.history.pushState({ minervaBack: true }, "", location.href);
+  backArmed = true;
+}
+/** One step back; false when there is nowhere left to go in the app. */
+async function goBack() {
+  const dialog = [...document.querySelectorAll("dialog[open]")].pop();
+  if (dialog) {
+    if (dialog.dispatchEvent(new Event("cancel", { cancelable: true })))
+      dialog.close();
+    return true;
+  }
+  if (sidebarOnPhone.matches && $(".sidebar")?.classList.contains("open")) {
+    setMobileSidebar(false);
+    return true;
+  }
+  const noteBack = $(".note-phone-back");
+  if (
+    sidebarOnPhone.matches &&
+    noteBack &&
+    document.body.classList.contains("note-tab-shown")
+  ) {
+    noteBack.click();
+    return true;
+  }
+  let place;
+  while ((place = backPlaces.pop()))
+    if (data.workspaces.some((w) => w.id === place.workspaceId)) break;
+  const home = data.user.admin && !localMode ? "admin-overview" : "home";
+  if (!place && (view !== home || note || folderId))
+    place = { workspaceId, view: home, folderId: null };
+  if (!place) return false;
+  goingBack = true;
+  try {
+    workspaceId = place.workspaceId;
+    await navigate(place.view, place.folderId);
+  } finally {
+    goingBack = false;
+  }
+  return true;
+}
+addEventListener("pointerdown", armBack, true);
+addEventListener("keydown", armBack, true);
+addEventListener("popstate", () => {
+  if (!backArmed) return;
+  backArmed = false;
+  if (!backApplies()) return;
+  goBack()
+    .then((moved) => {
+      if (moved) armBack();
+      else toast($t("Press back again to close Minerva"));
+    })
+    .catch(error);
+});
 /** The overview: a dashboard of widgets the user arranges (see dashboard.js). */
 function dashboard() {
   $("#breadcrumb").textContent = $t("Overview");
@@ -10962,6 +11057,7 @@ function sharedUnavailable() {
       document.documentElement.classList.add("chat-pane");
     }
     shell();
+    placeShown();
     if (localMode) showStartNotice();
     firstSignIn();
     offerClipper();

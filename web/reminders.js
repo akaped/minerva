@@ -102,7 +102,7 @@ export async function renderReminders(ctx) {
   const { api, esc, workspaceId, error } = ctx;
   const root = document.querySelector("#content");
   document.querySelector("#breadcrumb").textContent = $t("Reminders");
-  root.innerHTML = `<section class="page reminders-page"><div class="eyebrow">${$t("NOTHING IMPORTANT SLIPS BY")}</div><div class="page-heading"><div><h1>${$t("Reminders")}</h1><p class="subtitle">${$t("Everything coming up in this workspace: its reminders, shared with everyone in it, and every ⏰ time written in its notes.")}</p></div></div><p class="subtitle">${$t("Loading…")}</p></section>`;
+  root.innerHTML = `<section class="page reminders-page"><div class="eyebrow">${$t("NOTHING IMPORTANT SLIPS BY")}</div><div class="page-heading"><div><h1>${$t("Reminders")}</h1></div></div><p class="subtitle">${$t("Loading…")}</p></section>`;
   const result = await api("reminders");
   if (!root.isConnected) return;
   const items = [
@@ -119,10 +119,10 @@ export async function renderReminders(ctx) {
         category: "",
       })),
   ];
-  draw(ctx, root, items, result.enabled);
+  draw(ctx, root, items);
 }
 
-function draw(ctx, root, items, mailEnabled) {
+function draw(ctx, root, items) {
   const { esc } = ctx;
   const own = items.filter((r) => r.kind === "own");
   const counts = new Map();
@@ -180,7 +180,7 @@ function draw(ctx, root, items, mailEnabled) {
     : !shown.length
       ? `<div class="empty">${$t("Nothing here.")}</div>`
       : "";
-  root.innerHTML = `<section class="page reminders-page"><div class="eyebrow">${$t("NOTHING IMPORTANT SLIPS BY")}</div><div class="page-heading"><div><h1>${$t("Reminders")}</h1><p class="subtitle">${$t("Everything coming up in this workspace: its reminders, shared with everyone in it, and every ⏰ time written in its notes.")}</p></div><div class="toolbar-group"><button class="btn" id="calendar-feed" title="${$t("See your reminders in Google Calendar, Apple Calendar, Outlook or Thunderbird")}">${$t("📅 Add to your calendar")}</button>${ctx.canAdd ? `<button class="btn primary" id="new-reminder">${$t("+ New reminder")}</button>` : ""}</div></div>${mailEnabled ? "" : `<p class="reminder-notice">${$t("This server does not send email, so reminders are only shown here. Come back to this page to see what is due.")}</p>`}${items.length ? `<nav class="reminder-filters" aria-label="${$t("Categories")}">${filters}</nav>` : ""}${section($t("Due"), groups.due, "due")}${section($t("Next 7 days"), groups.week)}${section($t("Next 30 days"), groups.month)}${section($t("Later"), groups.later)}${groups.past.length ? `<details class="reminder-past"><summary>${$t("Past times in notes")} <span class="count">${groups.past.length}</span></summary><ul>${groups.past.slice(0, 100).map(row).join("")}</ul></details>` : ""}${empty}</section>`;
+  root.innerHTML = `<section class="page reminders-page"><div class="eyebrow">${$t("NOTHING IMPORTANT SLIPS BY")}</div><div class="page-heading"><div><h1>${$t("Reminders")}</h1></div><div class="toolbar-group"><button class="btn" id="calendar-feed" title="${$t("See your reminders in Google Calendar, Apple Calendar, Outlook or Thunderbird")}">${$t("📅 Add to your calendar")}</button>${ctx.canAdd ? `<button class="btn primary" id="new-reminder">${$t("+ New reminder")}</button>` : ""}</div></div>${items.length ? `<nav class="reminder-filters" aria-label="${$t("Categories")}">${filters}</nav>` : ""}${section($t("Due"), groups.due, "due")}${section($t("Next 7 days"), groups.week)}${section($t("Next 30 days"), groups.month)}${section($t("Later"), groups.later)}${groups.past.length ? `<details class="reminder-past"><summary>${$t("Past times in notes")} <span class="count">${groups.past.length}</span></summary><ul>${groups.past.slice(0, 100).map(row).join("")}</ul></details>` : ""}${empty}</section>`;
 
   const again = () => renderReminders(ctx).catch(ctx.error);
   const find = (id) => items.find((r) => r.kind === "own" && r.id === id);
@@ -192,7 +192,7 @@ function draw(ctx, root, items, mailEnabled) {
     (b) =>
       (b.onclick = () => {
         filter = b.dataset.filter;
-        draw(ctx, root, items, mailEnabled);
+        draw(ctx, root, items);
       }),
   );
   root
