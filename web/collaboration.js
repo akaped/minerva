@@ -1,5 +1,12 @@
 import { $t } from "./i18n.js";
 import * as Y from "yjs";
+import { reviewChanges, resolveReview } from "./offline-review.js";
+/**
+ * Offline for at least this long (or since the page opened), changes made
+ * meanwhile are reviewed if the note changed on the server too; a shorter
+ * interruption merges as usual.
+ */
+export const REVIEW_AFTER = 15000;
 export function encode(bytes) {
   let s = "";
   for (let i = 0; i < bytes.length; i += 8192)
@@ -33,6 +40,74 @@ export function replaceText(text, value) {
   if (old.length - start - end) text.delete(start, old.length - start - end);
   if (value.length - start - end)
     text.insert(start, value.slice(start, value.length - end));
+}
+/** The note in document `doc`: title, settings and blocks. */
+export function snapshotOf(doc) {
+  const meta = doc.getMap("meta");
+  return {
+    title: doc.getText("title").toString(),
+    icon: meta.get("icon"),
+    favorite: meta.get("favorite"),
+    trashed: meta.get("trashed"),
+    archived: meta.get("archived") ?? false,
+    cover: meta.get("cover") ?? "",
+    tags: meta.get("tags") ?? [],
+    blocks: [...new Set(doc.getArray("order").toArray())].map((id) => ({
+      id,
+      markdown: doc.getText("block:" + id).toString(),
+    })),
+  };
+}
+/** The note in an encoded document (`Y.encodeStateAsUpdate`). */
+export function noteOfState(state) {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, state);
+  const note = snapshotOf(doc);
+  doc.destroy();
+  return note;
+}
+/** Makes document `doc` say what `note` says, changing only what differs. */
+function writeNote(doc, note) {
+  replaceText(doc.getText("title"), note.title);
+  const meta = doc.getMap("meta");
+  for (const key of ["icon", "favorite", "trashed", "archived", "cover"])
+    if (note[key] !== undefined && meta.get(key) !== note[key])
+      meta.set(key, note[key]);
+  if (
+    note.tags &&
+    JSON.stringify(meta.get("tags") ?? []) !== JSON.stringify(note.tags)
+  )
+    meta.set("tags", [...note.tags]);
+  const order = doc.getArray("order"),
+    desired = note.blocks.map((b) => b.id);
+  // Edit only the changed portion of the order instead of replacing the
+  // array, working on a copy: reading a Yjs array by index walks it.
+  let current = order.toArray();
+  if (
+    current.length !== desired.length ||
+    current.some((id, i) => id !== desired[i])
+  ) {
+    const wanted = new Set(desired);
+    for (let i = current.length - 1; i >= 0; i--)
+      if (!wanted.has(current[i])) order.delete(i, 1);
+    current = current.filter((id) => wanted.has(id));
+    for (let i = 0; i < desired.length; i++) {
+      if (current[i] === desired[i]) continue;
+      const old = current.indexOf(desired[i]);
+      if (old >= 0) {
+        order.delete(old, 1);
+        current.splice(old, 1);
+      }
+      order.insert(i, [desired[i]]);
+      current.splice(i, 0, desired[i]);
+    }
+  }
+  for (const block of note.blocks)
+    replaceText(doc.getText("block:" + block.id), block.markdown);
+}
+/** Whether `e` means the server could not be reached (not a refusal). */
+function unreachable(e) {
+  return !e?.status || [502, 503, 504].includes(e.status);
 }
 /**
  * One WebSocket per page (`/api/v1/live`) that says when a watched note changed
@@ -193,8 +268,21 @@ export class Collaboration {
     // Set by the app to keep the note on this device: `{save(state, pending),
     // load()}` (see offline-docs.js).
     this.keep = null;
-    this.doc.on("update", (update, origin) => {
-      if (origin === "server") return;
+    // Set by the app to review changes made offline when the note also
+    // changed on the server: `(review) => decisions` (see offline-review.js).
+    // Without it, they merge.
+    this.onReview = null;
+    // The note as last synced, before any change not yet sent.
+    this.base = null;
+    // Since when the server could not be reached (0: it can), and whether the
+    // unsent changes were kept on this device from an earlier visit.
+    this.offlineSince = 0;
+    this.restored = false;
+    this.listen(this.doc);
+  }
+  listen(doc) {
+    doc.on("update", (update, origin) => {
+      if (origin === "server" || doc !== this.doc) return;
       this.pending.push(update);
       this.onStatus($t("Saving…"), true);
       this.kept();
@@ -209,7 +297,7 @@ export class Collaboration {
     this.keepTimer = setTimeout(
       () =>
         this.keep
-          .save(Y.encodeStateAsUpdate(this.doc), [...this.pending])
+          .save(Y.encodeStateAsUpdate(this.doc), [...this.pending], this.base)
           .catch(() => {}),
       300,
     );
@@ -227,6 +315,9 @@ export class Collaboration {
       Y.applyUpdate(this.doc, update, "server");
       this.pending.push(update);
     }
+    this.base = kept.base || null;
+    if (!this.base && !this.pending.length) this.base = this.snapshot();
+    this.restored = this.pending.length > 0;
     return true;
   }
   /**
@@ -244,15 +335,7 @@ export class Collaboration {
     // Changes made while offline (kept on this device) go first.
     if (this.keep && !offline) await this.restore();
     if (!offline) await this.sync();
-    // Undo only reverts this client's own changes, never collaborators' edits.
-    this.undoManager = new Y.UndoManager(
-      [
-        this.doc.getText("title"),
-        this.doc.getArray("order"),
-        this.doc.getMap("meta"),
-      ],
-      { trackedOrigins: new Set(["local"]), captureTimeout: 600 },
-    );
+    this.undoManager = this.undoing();
     this.ready = true;
     // Signals say when others changed the note; polling stays as a fallback,
     // slow while signals arrive.
@@ -287,20 +370,20 @@ export class Collaboration {
     document.addEventListener?.("focusout", this.moved);
     return this;
   }
+  /** Undo only reverts this client's own changes, never collaborators' edits. */
+  undoing() {
+    this.scoped = new Set();
+    return new Y.UndoManager(
+      [
+        this.doc.getText("title"),
+        this.doc.getArray("order"),
+        this.doc.getMap("meta"),
+      ],
+      { trackedOrigins: new Set(["local"]), captureTimeout: 600 },
+    );
+  }
   snapshot() {
-    return {
-      title: this.doc.getText("title").toString(),
-      icon: this.doc.getMap("meta").get("icon"),
-      favorite: this.doc.getMap("meta").get("favorite"),
-      trashed: this.doc.getMap("meta").get("trashed"),
-      archived: this.doc.getMap("meta").get("archived") ?? false,
-      cover: this.doc.getMap("meta").get("cover") ?? "",
-      tags: this.doc.getMap("meta").get("tags") ?? [],
-      blocks: [...new Set(this.doc.getArray("order").toArray())].map((id) => ({
-        id,
-        markdown: this.doc.getText("block:" + id).toString(),
-      })),
-    };
+    return snapshotOf(this.doc);
   }
   commit(note) {
     if (!this.ready || this.closed) return;
@@ -312,44 +395,7 @@ export class Collaboration {
         unscoped.map((b) => this.doc.getText("block:" + b.id)),
       );
     }
-    this.doc.transact(() => {
-      replaceText(this.doc.getText("title"), note.title);
-      const meta = this.doc.getMap("meta");
-      for (const key of ["icon", "favorite", "trashed", "archived", "cover"])
-        if (note[key] !== undefined && meta.get(key) !== note[key])
-          meta.set(key, note[key]);
-      if (
-        note.tags &&
-        JSON.stringify(meta.get("tags") ?? []) !== JSON.stringify(note.tags)
-      )
-        meta.set("tags", [...note.tags]);
-      const order = this.doc.getArray("order"),
-        desired = note.blocks.map((b) => b.id);
-      // Edit only the changed portion of the order instead of replacing the
-      // array, working on a copy: reading a Yjs array by index walks it.
-      let current = order.toArray();
-      if (
-        current.length !== desired.length ||
-        current.some((id, i) => id !== desired[i])
-      ) {
-        const wanted = new Set(desired);
-        for (let i = current.length - 1; i >= 0; i--)
-          if (!wanted.has(current[i])) order.delete(i, 1);
-        current = current.filter((id) => wanted.has(id));
-        for (let i = 0; i < desired.length; i++) {
-          if (current[i] === desired[i]) continue;
-          const old = current.indexOf(desired[i]);
-          if (old >= 0) {
-            order.delete(old, 1);
-            current.splice(old, 1);
-          }
-          order.insert(i, [desired[i]]);
-          current.splice(i, 0, desired[i]);
-        }
-      }
-      for (const block of note.blocks)
-        replaceText(this.doc.getText("block:" + block.id), block.markdown);
-    }, "local");
+    this.doc.transact(() => writeNote(this.doc, note), "local");
   }
   /** Ask the server who owns the block before making its text editable. */
   async claimBlock(id) {
@@ -359,9 +405,80 @@ export class Collaboration {
       (peer) => peer.client_id === this.clientId && peer.active_block === id && peer.editing,
     ));
   }
+  /** Whether changes made offline wait for a review before being sent. */
+  needsReview() {
+    return Boolean(
+      this.onReview &&
+        this.base &&
+        this.pending.length &&
+        (this.restored ||
+          (this.offlineSince && Date.now() - this.offlineSince >= REVIEW_AFTER)),
+    );
+  }
+  /**
+   * Back online with changes made offline: when the note changed on the
+   * server too, the person approves or discards each of theirs. The result
+   * replaces the changes, on top of the server's note, so nobody sees the
+   * discarded ones.
+   */
+  async review() {
+    const result = await this.api(this.syncPath, "POST", {
+      update: "",
+      client_id: this.clientId,
+      ...this.presence(),
+    });
+    if (this.closed) return false;
+    const server = new Y.Doc();
+    Y.applyUpdate(server, decode(result.update), "server");
+    const theirs = snapshotOf(server),
+      mine = this.snapshot(),
+      base = this.base;
+    const review = reviewChanges(base, mine, theirs);
+    if (!review.needed) {
+      server.destroy();
+      this.offlineSince = 0;
+      this.restored = false;
+      return true;
+    }
+    this.onStatus($t("Offline changes to review"), true);
+    const decisions = await this.onReview(review);
+    if (this.closed || !decisions) {
+      server.destroy();
+      return false;
+    }
+    // The reviewed note, written over the server's.
+    const note = resolveReview(review, decisions, base, mine, theirs);
+    const old = this.doc;
+    this.doc = server;
+    this.pending = [];
+    this.listen(server);
+    server.transact(() => writeNote(server, note), "local");
+    old.destroy();
+    if (this.undoManager) {
+      this.undoManager.destroy();
+      this.undoManager = this.undoing();
+    }
+    this.offlineSince = 0;
+    this.restored = false;
+    return true;
+  }
   async sync(intent = null) {
     if (this.closed) return;
     if (this.sending) return this.sending;
+    if (this.needsReview()) {
+      this.sending = this.review();
+      let settled;
+      try {
+        settled = await this.sending;
+      } catch (e) {
+        this.onStatus($t("Offline · changes pending"), true);
+        this.onFailure(e);
+        throw e;
+      } finally {
+        this.sending = null;
+      }
+      if (!settled || this.closed) return;
+    }
     const updates = this.pending.splice(0);
     this.sending = (async () => {
       try {
@@ -386,6 +503,10 @@ export class Collaboration {
           ];
         }
         Y.applyUpdate(this.doc, decode(result.update), "server");
+        this.offlineSince = 0;
+        this.restored = false;
+        // Everything sent and received: this is the note as synced.
+        if (!this.pending.length) this.base = this.snapshot();
         this.kept();
         this.onChange(this.snapshot(), result);
         // Never rewrite a field while an input method is composing text.
@@ -410,6 +531,7 @@ export class Collaboration {
         return result;
       } catch (e) {
         this.pending.unshift(...updates);
+        if (unreachable(e) && !this.offlineSince) this.offlineSince = Date.now();
         this.onStatus(
           this.pending.length
             ? $t("Offline · changes pending")
@@ -470,7 +592,7 @@ export class Collaboration {
     this.commit(note);
     if (this.sending) await this.sending;
     await this.sync();
-    while (this.pending.length) await this.sync();
+    while (this.pending.length && !this.closed) await this.sync();
   }
   /**
    * Tells the server this user left, so collaborators stop seeing them at

@@ -1,7 +1,8 @@
 /**
  * Notes kept on this device for editing offline (with "Keep notes for
- * offline" on): each note's collaborative document and the changes made to it
- * that the server has not received yet, in IndexedDB. A note opened without a
+ * offline" on): each note's collaborative document, the changes made to it
+ * that the server has not received yet, and the note as last synced (to
+ * review those changes if the note changed on the server too), in IndexedDB. A note opened without a
  * connection starts from them; its changes are sent and merged when the
  * server can be reached again. Everything is deleted on signing out (here and
  * by the service worker) and is kept per account.
@@ -34,10 +35,13 @@ async function run(mode, work) {
   }
 }
 
-/** Keeps note `id`'s document (`state`) and unsent changes, for `user`. */
-export async function keepDoc(user, id, state, pending) {
+/**
+ * Keeps note `id`'s document (`state`), unsent changes and the note as last
+ * synced (`base`, a snapshot), for `user`.
+ */
+export async function keepDoc(user, id, state, pending, base = null) {
   await run("readwrite", (store) =>
-    store.put({ user, state, pending, at: Date.now() }, id),
+    store.put({ user, state, pending, base, at: Date.now() }, id),
   );
 }
 /** What this device kept of note `id` for `user`, or null. */

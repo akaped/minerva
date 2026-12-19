@@ -10,6 +10,14 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+### Added
+
+- Review changes made offline before they are sent when the note also changed on the server meanwhile: the note is shown as one document with each change you made highlighted against the server's text, to approve or discard, one by one or all together.
+
+### Changed
+
+- Replace the offline banner with a short hint you can close: you're offline, and your work will sync when you're back online. Actions that need the server now say you're offline instead of showing a network error.
+
 ## [0.9.2] - 2026-12-05
 
 ### Added

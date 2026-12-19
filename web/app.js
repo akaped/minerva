@@ -30,7 +30,13 @@ import { attachPreview, previewHTML, headingLevel } from "./live-preview.js";
 import { renderDashboard } from "./dashboard.js";
 import { emojiPicker } from "./emoji-picker.js";
 import { splitMarkdown, blockCommands, highlightSnippet, slashCommandContext } from "./markdown.js";
-import { Collaboration, watchNote, liveSignals } from "./collaboration.js";
+import {
+  Collaboration,
+  watchNote,
+  liveSignals,
+  noteOfState,
+} from "./collaboration.js";
+import { reviewable, wordDiff } from "./offline-review.js";
 import { keepDoc, keptDoc, forgetDocs } from "./offline-docs.js";
 import { createComments } from "./comments.js";
 import { startNotice, serverPage, withoutNotice } from "./start-notice.js";
@@ -249,6 +255,8 @@ function stopLive() {
 }
 const paths = {
   home: "m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z",
+  "cloud-off":
+    "M7 18h10a4 4 0 0 0 1.2-7.8A6 6 0 0 0 7.3 8.1 5 5 0 0 0 7 18z M4 4l16 16",
   search: "m21 21-5-5 M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
   folder: "M3 7V5h6l2 2h10v13H3z",
   note: "M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 16h6",
@@ -888,38 +896,64 @@ function sharingBadges(sharing) {
  * cannot be reached, and catches up once it can.
  */
 let offlineShown = false;
-function showOffline(on) {
-  if (!on) return;
-  offlineShown = true;
+// Closed by the person: not shown again until the connection comes back.
+let offlineDismissed = false;
+function offlineHint() {
   // A note tab's window says it once for all its tabs.
-  if (isPane || $("#offline-bar")) return;
+  if (isPane || offlineDismissed || $("#offline-bar")) return;
   const bar = document.createElement("div");
   bar.id = "offline-bar";
   bar.className = "offline-bar";
   bar.setAttribute("role", "status");
-  bar.textContent =
-    $t("Offline · showing what this device kept. Changes to notes kept here are sent when you are back online.");
+  bar.innerHTML = `${icon("cloud-off")}<span>${$t("You’re offline. Your work will sync when you’re back online.")}</span><button class="icon-button" aria-label="${$t("Dismiss")}">×</button>`;
+  $("button", bar).onclick = () => {
+    offlineDismissed = true;
+    bar.remove();
+  };
   document.body.append(bar);
 }
+function showOffline(on) {
+  if (!on) return;
+  offlineShown = true;
+  offlineHint();
+}
+/** The server answered: the hint goes, and shows again next time. */
+function reachable() {
+  offlineDismissed = false;
+  $("#offline-bar")?.remove();
+}
+addEventListener("offline", offlineHint);
 addEventListener("online", async () => {
+  reachable();
+  // Changes waiting in the open note go now.
+  live?.sync().catch(() => {});
   if (!offlineShown) return;
   offlineShown = false;
-  $("#offline-bar")?.remove();
   if (!data || shareMode) return;
   await refresh().catch(() => {});
   if (note?.offline_copy) await openNote(note.id).catch(error);
   else shell();
 });
 async function api(path, method = "GET", body) {
-  const r = await fetch("/api/v1/" + path, {
-    method,
-    headers: { "Content-Type": "application/json", "X-Minerva-Client": "1" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let r;
+  try {
+    r = await fetch("/api/v1/" + path, {
+      method,
+      headers: { "Content-Type": "application/json", "X-Minerva-Client": "1" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // No connection, and nothing kept answered for the server.
+    offlineHint();
+    const e = new Error($t("You’re offline. Try again when you’re back online."));
+    e.status = 0;
+    throw e;
+  }
   const v = await r.json();
   // The server could not be reached: the service worker answered.
   const kept = !!r.headers.get("x-minerva-offline");
   if (kept || !r.ok) showOffline(kept);
+  else if ($("#offline-bar") || offlineDismissed) reachable();
   if (!r.ok) {
     // The server writes its messages in English; the catalog has them too.
     const e = new Error(v.error ? serverMessage(v.error) : $t("Request failed"));
@@ -1307,6 +1341,88 @@ async function syncDialog() {
       await syncDialog();
     }),
   );
+}
+/**
+ * Changes made offline to a note that also changed on the server, shown as
+ * one document: each change can be approved (kept) or discarded (the
+ * server's text stays). Resolves with the decisions by item key, or null if
+ * another review replaced this one.
+ */
+let reviewing = null;
+function reviewOffline(review) {
+  reviewing?.(null);
+  return new Promise((resolve) => {
+    const decisions = {};
+    for (const item of review.items.filter(reviewable)) decisions[item.key] = "mine";
+    const label = (x) => {
+      if (x.status === "theirs") return $t("Changed on the server");
+      if (x.mine === null)
+        return x.status === "both"
+          ? $t("Deleted offline, also changed on the server")
+          : $t("Deleted offline");
+      if (x.theirs === null)
+        return x.base === null
+          ? $t("Added offline")
+          : $t("Changed offline, deleted on the server");
+      return x.status === "both"
+        ? $t("Changed offline and on the server")
+        : $t("Changed offline");
+    };
+    const diff = (x) =>
+      wordDiff(x.theirs, x.mine)
+        .map(([op, text]) =>
+          op === "=" ? esc(text) : op === "+" ? `<ins>${esc(text)}</ins>` : `<del>${esc(text)}</del>`,
+        )
+        .join("");
+    const item = (x) => {
+      const title = x.kind === "title" ? " review-title" : "";
+      if (!reviewable(x)) {
+        if (x.theirs === null || (x.kind === "title" && !x.theirs)) return "";
+        return `<div class="review-block${title}${x.status === "theirs" ? " theirs" : ""}">${x.status === "theirs" ? `<span class="review-label">${label(x)}</span>` : ""}<div class="review-text">${esc(x.theirs)}</div></div>`;
+      }
+      return `<div class="review-block change${title}${x.status === "both" ? " conflict" : ""}" data-review="${esc(x.key)}"><span class="review-label">${label(x)}</span><div class="review-text">${diff(x) || `<em>${$t("Empty")}</em>`}</div><div class="review-actions"><button type="button" class="btn" data-choice="theirs">${$t("Discard")}</button><button type="button" class="btn" data-choice="mine">${$t("Approve")}</button></div></div>`;
+    };
+    modal.close();
+    modal.innerHTML = `<form method="dialog" class="review-dialog"><h2>${$t("Review your offline changes")}</h2><p>${$t("While you were offline, this note also changed on the server. Approve the changes you want to keep; discarding one keeps the server’s version.")}</p><div class="review-doc">${review.items.map(item).join("")}</div><footer><button type="button" class="btn" data-all="theirs">${$t("Discard all")}</button><button type="button" class="btn" data-all="mine">${$t("Approve all")}</button><button class="btn primary" value="apply">${$t("Apply")}</button></footer></form>`;
+    const draw = () =>
+      $$("[data-review]", modal).forEach((el) => {
+        const choice = decisions[el.dataset.review];
+        el.classList.toggle("discarded", choice === "theirs");
+        $$("[data-choice]", el).forEach((b) => {
+          b.setAttribute("aria-pressed", String(b.dataset.choice === choice));
+          b.classList.toggle("primary", b.dataset.choice === choice);
+        });
+      });
+    $$("[data-choice]", modal).forEach((b) =>
+      b.addEventListener("click", () => {
+        decisions[b.closest("[data-review]").dataset.review] = b.dataset.choice;
+        draw();
+      }),
+    );
+    $$("[data-all]", modal).forEach((b) =>
+      b.addEventListener("click", () => {
+        for (const key in decisions) decisions[key] = b.dataset.all;
+        draw();
+      }),
+    );
+    // A decision is needed: Escape does not close it.
+    const stay = (e) => e.preventDefault();
+    const done = (value) => {
+      if (reviewing !== settle) return;
+      reviewing = null;
+      modal.removeEventListener("cancel", stay);
+      modal.removeEventListener("close", closed);
+      if (value === null && modal.open) modal.close();
+      resolve(value);
+    };
+    const settle = (value) => done(value);
+    const closed = () => done({ ...decisions });
+    reviewing = settle;
+    modal.addEventListener("cancel", stay);
+    modal.addEventListener("close", closed);
+    draw();
+    modal.showModal();
+  });
 }
 /** Settles a record conflict using its archived copy of the offline values. */
 async function resolveRecord(c, choice) {
@@ -2386,9 +2502,11 @@ async function openNote(id, { split = false, block = null } = {}) {
     },
   );
   live.presence = blockPresence;
+  live.onReview = reviewOffline;
   if (keepHere)
     live.keep = {
-      save: (state, pending) => keepDoc(data.user.id, id, state, pending),
+      save: (state, pending, base) =>
+        keepDoc(data.user.id, id, state, pending, base),
       load: () => keptDoc(data.user.id, id),
     };
   if (note.offline_copy) {
@@ -7232,7 +7350,7 @@ async function keepWorkspace(button) {
           update: "",
         });
         const state = Uint8Array.from(atob(update), (c) => c.charCodeAt(0));
-        await keepDoc(data.user.id, n.id, state, []);
+        await keepDoc(data.user.id, n.id, state, [], noteOfState(state));
       }
       kept++;
       if (progress)

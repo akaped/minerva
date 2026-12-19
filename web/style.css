@@ -8941,15 +8941,103 @@ body.comments-open .note-pane {
   left: 50%;
   bottom: 16px;
   z-index: 70;
-  max-width: calc(100vw - 32px);
-  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 6px 6px 6px 14px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--surface);
   box-shadow: 0 8px 24px #1b23382a;
   color: var(--muted);
-  font-size: calc(17px - var(--phone-text-shrink));
+  font-size: calc(15px - var(--phone-text-shrink));
+  line-height: 1.4;
   transform: translateX(-50%);
+}
+.offline-bar svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.offline-bar span {
+  flex: 1;
+}
+.offline-bar .icon-button {
+  flex: none;
+}
+/* Offline changes to review, as one document. */
+dialog:has(.review-dialog) {
+  width: min(760px, 94vw);
+}
+.review-doc {
+  display: grid;
+  gap: 6px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 2px;
+}
+.review-block {
+  padding: 6px 10px;
+  border-left: 3px solid transparent;
+  border-radius: 6px;
+}
+.review-block.review-title .review-text {
+  font-size: 1.25em;
+  font-weight: 600;
+}
+.review-block.theirs {
+  border-left-color: var(--line);
+}
+.review-block.change {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.review-block.change.conflict {
+  border-left-color: #e0a43a;
+}
+.review-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.review-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted, #8590a2);
+  font-size: calc(13px - var(--phone-text-shrink));
+}
+.review-text ins {
+  background: #2fa36b2e;
+  text-decoration: none;
+}
+.review-text del {
+  background: #d9484830;
+}
+.review-text del + ins {
+  margin-left: 2px;
+}
+/* Discarded: the server's text stays. */
+.review-block.discarded ins {
+  display: none;
+}
+.review-block.discarded del {
+  background: none;
+  text-decoration: none;
+}
+.review-block.discarded {
+  border-left-color: var(--line);
+  background: none;
+}
+.review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+.review-dialog footer .btn:first-child {
+  margin-right: auto;
 }
 .device-offline {
   display: flex;
