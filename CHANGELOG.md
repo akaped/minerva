@@ -10,6 +10,8 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-19
+
 ### Added
 
 - Review changes made offline before they are sent when the note also changed on the server meanwhile: the note is shown as one document with each change you made highlighted against the server's text, to approve or discard, one by one or all together.
