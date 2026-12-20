@@ -2,7 +2,7 @@
 
 The desktop app runs its own Minerva server in-process. It holds personal workspaces and **offline copies** of workspaces on other servers. The app always works with this local server, and a background worker keeps each offline copy in sync with its server. Edits made without a network are stored durably on this computer and sent when the server is reachable again. Concurrent edits are merged.
 
-The browser interface remains online-only.
+The browser interface and the installed web app keep notes on the device instead (see [architecture](architecture.md), "Installable app"): notes can be edited, created and moved offline, and the changes are sent when the server answers again.
 
 ## How it fits together
 

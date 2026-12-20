@@ -6,15 +6,18 @@
  * - With offline reading on for this device (Account → This device), the
  *   workspace list, the notes opened and their pictures are kept too, and
  *   shown read-only when the server cannot be reached.
- * - Kept notes are deleted on signing out, when the server says the session
- *   ended (a 401 for the workspace list or a note), when another account
- *   signs in, and when offline reading is turned off.
+ * - Kept notes are deleted on signing out, when another account signs in,
+ *   and when offline reading is turned off. When the server says the session
+ *   ended (a 401), the kept pages go but changes not sent yet stay.
  *
  * The server fills in VERSION, so a new release replaces the kept app.
  */
 const VERSION = "__VERSION__";
 const SHELL = `minerva-shell-${VERSION}`;
 const DATA = "minerva-data";
+// Files (pictures, PDFs, sound) apart from notes, so many files never push
+// the notes out.
+const FILES_KEPT = "minerva-files";
 const SETTINGS = "minerva-settings";
 // Pages and files the app needs to open.
 const PAGES = ["/", "/pane", "/capture"];
@@ -27,8 +30,20 @@ const FILES = [
   "/favicon.png",
   "/icons/icon-192.png",
 ];
-// The most notes (and files) kept for offline: a whole workspace can be kept.
+// Pages' data kept with the notes: the overview's widgets, databases, decks,
+// reminders, and who can open a note. Kept per address, query included.
+const READS = [
+  /^\/api\/v1\/account\/dashboard$/,
+  /^\/api\/v1\/mentions$/,
+  /^\/api\/v1\/reminders$/,
+  /^\/api\/v1\/flashcards\/decks(\/[0-9a-f-]{36})?$/,
+  /^\/api\/v1\/databases\/[0-9a-f-]{36}$/,
+  /^\/api\/v1\/notes\/[0-9a-f-]{36}\/(people|attachments)$/,
+];
+// The most notes (and pages' data) kept for offline: a whole workspace can be
+// kept. Files have their own limit.
 const MAX_KEPT = 3000;
+const MAX_FILES = 1500;
 // Files larger than this are not kept.
 const MAX_FILE = 25 * 1024 * 1024;
 
@@ -65,8 +80,10 @@ async function setSetting(name, value) {
   const cache = await caches.open(SETTINGS);
   await cache.put(`/__minerva/${name}`, new Response(value));
 }
-async function forget() {
+async function forget({ keepDocs = false } = {}) {
   await caches.delete(DATA);
+  await caches.delete(FILES_KEPT);
+  if (keepDocs) return;
   await setSetting("user", "");
   // Notes kept for editing offline (see offline-docs.js).
   await new Promise((resolve) => {
@@ -97,6 +114,8 @@ function kind(url, request) {
   )
     return "file";
   if (["/api/v1/bootstrap", "/api/v1/bootstrap/notes"].includes(url.pathname)) return "data";
+  // What other pages read, to show (read-only) offline.
+  if (READS.some((re) => re.test(url.pathname))) return "data";
   if (/^\/api\/v1\/notes\/[0-9a-f-]{36}$/.test(url.pathname)) return "data";
   // Files: pictures and previews, and the files themselves (PDFs, sound…).
   if (/^\/api\/v1\/attachments\/[0-9a-f-]{36}(\/preview)?$/.test(url.pathname))
@@ -172,11 +191,17 @@ async function networkFirst(request, cacheName, options = {}) {
 // otherwise the kept copy, marked as one.
 async function data(request) {
   const url = new URL(request.url);
-  const key = url.pathname + (url.pathname === "/api/v1/bootstrap/notes" ? url.search : "");
+  const key =
+    url.pathname +
+    (url.pathname === "/api/v1/bootstrap/notes" ||
+    READS.some((re) => re.test(url.pathname))
+      ? url.search
+      : "");
   const keep = (await setting("offline")) === "1";
+  const file = url.pathname.startsWith("/api/v1/attachments/");
+  const cacheName = file ? FILES_KEPT : DATA;
   const fallback = async (response) => {
-    const kept =
-      keep && (await caches.match(key, { cacheName: DATA }));
+    const kept = keep && (await caches.match(key, { cacheName }));
     if (!kept) return response || offline();
     const headers = new Headers(kept.headers);
     headers.set("x-minerva-offline", "1");
@@ -190,7 +215,10 @@ async function data(request) {
   }
   // A proxy answering for a server that is down.
   if ([502, 503, 504].includes(response.status)) return fallback(response);
-  if (response.status === 401) await forget();
+  // The session ended: the kept pages go, but not changes made offline that
+  // the server has not received; signing in again as the same account sends
+  // them (another account's sign-in deletes them).
+  if (response.status === 401) await forget({ keepDocs: true });
   if (!keep || !response.ok) return response;
   if (Number(response.headers.get("content-length") || 0) > MAX_FILE)
     return response;
@@ -200,14 +228,16 @@ async function data(request) {
     if (user !== (await setting("user"))) {
       const before = await setting("user");
       await caches.delete(DATA);
+      await caches.delete(FILES_KEPT);
       await setSetting("user", user);
       if (before) await forget().then(() => setSetting("user", user));
     }
   }
-  const cache = await caches.open(DATA);
+  const cache = await caches.open(cacheName);
   await cache.put(key, response.clone());
   const keys = await cache.keys();
-  for (const old of keys.slice(0, Math.max(0, keys.length - MAX_KEPT)))
+  const limit = file ? MAX_FILES : MAX_KEPT;
+  for (const old of keys.slice(0, Math.max(0, keys.length - limit)))
     if (!old.url.endsWith("/api/v1/bootstrap")) await cache.delete(old);
   return response;
 }

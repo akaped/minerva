@@ -66,6 +66,27 @@ export function noteOfState(state) {
   doc.destroy();
   return note;
 }
+/**
+ * A new note's document, encoded: `note` gives its title and blocks, and the
+ * settings a note starts with. Made on a device offline, it becomes the
+ * note's document on the server (see the outbox).
+ */
+export function newNoteState(note) {
+  const doc = new Y.Doc();
+  doc.transact(() => {
+    const meta = doc.getMap("meta");
+    meta.set("icon", note.icon || "▤");
+    meta.set("favorite", false);
+    meta.set("trashed", false);
+    meta.set("archived", false);
+    meta.set("cover", "");
+    meta.set("tags", []);
+    writeNote(doc, note);
+  });
+  const state = Y.encodeStateAsUpdate(doc);
+  doc.destroy();
+  return state;
+}
 /** Makes document `doc` say what `note` says, changing only what differs. */
 function writeNote(doc, note) {
   replaceText(doc.getText("title"), note.title);
@@ -108,6 +129,10 @@ function writeNote(doc, note) {
 /** Whether `e` means the server could not be reached (not a refusal). */
 function unreachable(e) {
   return !e?.status || [502, 503, 504].includes(e.status);
+}
+/** Whether request error `e` says so for certain (see the app's `api`). */
+export function offlineError(e) {
+  return e?.status === 0 || [502, 503, 504].includes(e?.status);
 }
 /**
  * One WebSocket per page (`/api/v1/live`) that says when a watched note changed
@@ -272,6 +297,9 @@ export class Collaboration {
     // changed on the server: `(review) => decisions` (see offline-review.js).
     // Without it, they merge.
     this.onReview = null;
+    // Set by the app for a note made offline: creates it on the server first
+    // (see outbox.js). Cleared once done.
+    this.beforeSync = null;
     // The note as last synced, before any change not yet sent.
     this.base = null;
     // Since when the server could not be reached (0: it can), and whether the
@@ -294,13 +322,35 @@ export class Collaboration {
   kept() {
     if (!this.keep) return;
     clearTimeout(this.keepTimer);
-    this.keepTimer = setTimeout(
-      () =>
-        this.keep
-          .save(Y.encodeStateAsUpdate(this.doc), [...this.pending], this.base)
-          .catch(() => {}),
-      300,
+    this.keepTimer = setTimeout(() => this.keepNow().catch(() => {}), 300);
+  }
+  /** Keeps the document and unsent changes on this device now. */
+  async keepNow() {
+    if (!this.keep || this.closed) return;
+    clearTimeout(this.keepTimer);
+    this.keepTimer = null;
+    await this.keep.save(
+      Y.encodeStateAsUpdate(this.doc),
+      [...this.pending],
+      this.base,
     );
+  }
+  /**
+   * The document with its unsent changes, for another page to send them
+   * (a note tab closing offline): see `restore`.
+   */
+  handoff() {
+    return {
+      id: this.id,
+      state: Y.encodeStateAsUpdate(this.doc),
+      pending: [...this.pending],
+      base: this.base,
+      offlineSince: this.offlineSince,
+    };
+  }
+  /** Whether changes made here have not reached the server yet. */
+  get unsent() {
+    return this.pending.length > 0;
   }
   /**
    * Starts from what this device kept, when the server cannot be reached:
@@ -348,13 +398,14 @@ export class Collaboration {
     if (live)
       this.unwatch = live.watch(this.id, () => this.sync().catch(() => {}));
     const poll = () => {
-      if (this.closed) return;
+      if (this.closed || this.detached) return;
       this.timer = setTimeout(
         () =>
           this.sync()
             .finally(poll)
             .catch(() => {}),
-        live?.connected ? 5000 : 650,
+        // Offline, a slower retry: coming back online syncs at once anyway.
+        this.offlineSince ? 4000 : live?.connected ? 5000 : 650,
       );
     };
     poll();
@@ -465,6 +516,27 @@ export class Collaboration {
   async sync(intent = null) {
     if (this.closed) return;
     if (this.sending) return this.sending;
+    // A note made offline is created on the server before it syncs.
+    if (this.beforeSync) {
+      this.sending = this.beforeSync();
+      try {
+        await this.sending;
+        this.beforeSync = null;
+      } catch (e) {
+        if (unreachable(e) && !this.offlineSince) this.offlineSince = Date.now();
+        this.onStatus(
+          this.pending.length
+            ? $t("Offline · changes pending")
+            : $t("Reconnecting…"),
+          this.pending.length > 0,
+        );
+        this.onFailure(e);
+        throw e;
+      } finally {
+        this.sending = null;
+      }
+      if (this.closed) return;
+    }
     if (this.needsReview()) {
       this.sending = this.review();
       let settled;
@@ -588,11 +660,24 @@ export class Collaboration {
     }, "local");
     return { value: text.toString(), caret: start + inserted.length };
   }
+  /**
+   * Commits `note` and sends what the server lacks. Resolves true once the
+   * server has everything, or false when it cannot be reached: the changes
+   * then wait (kept on this device, when keeping is on) and are sent later.
+   * A refusal still throws.
+   */
   async flush(note) {
     this.commit(note);
-    if (this.sending) await this.sending;
-    await this.sync();
-    while (this.pending.length && !this.closed) await this.sync();
+    try {
+      if (this.sending) await this.sending;
+      await this.sync();
+      while (this.pending.length && !this.closed) await this.sync();
+      return true;
+    } catch (e) {
+      if (!offlineError(e)) throw e;
+      await this.keepNow().catch(() => {});
+      return false;
+    }
   }
   /**
    * Tells the server this user left, so collaborators stop seeing them at
@@ -611,8 +696,24 @@ export class Collaboration {
       }),
     }).catch(() => {});
   }
-  destroy() {
+  /**
+   * Stops following the page (polling, signals, focus) but keeps the
+   * document and its unsent changes, to send them without an editor.
+   */
+  detach() {
+    this.detached = true;
     this.leave();
+    this.unwatch?.();
+    this.unwatch = null;
+    document.removeEventListener?.("focusin", this.moved);
+    document.removeEventListener?.("focusout", this.moved);
+    clearTimeout(this.timer);
+    clearTimeout(this.presenceTimer);
+  }
+  destroy() {
+    // Changes waiting to be kept on this device are kept now.
+    if (this.keepTimer) this.keepNow().catch(() => {});
+    if (!this.detached) this.leave();
     this.closed = true;
     this.unwatch?.();
     document.removeEventListener?.("focusin", this.moved);

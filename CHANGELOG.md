@@ -10,6 +10,21 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+### Added
+
+- Create notes and move notes between folders while offline, in the installed app or with "Keep notes I open for offline" on. A note made offline opens and can be edited at once, shows in the sidebar, and is created on the server (once, however often it is retried) when you are back online, with everything you wrote in it.
+- The offline hint says how many changes are waiting. If the server refuses a change made offline, a notice lists it to try again or discard, instead of losing it.
+- The overview's widgets, databases, flashcard decks and reminders you have looked at are kept for reading offline. A widget with nothing kept says so instead of loading forever.
+- The installed app keeps your favourite and most recently changed notes for offline on its own, and tells you once that notes are kept on the device.
+- Open a day's journal entry offline, if it is on the device.
+
+### Fixed
+
+- Adding blocks, going back (the phone's back button included), switching notes and leaving a note no longer fail while offline. Changes wait on the device and are sent when the server answers again, also for notes you have already left, and also when only the server (not your connection) was down.
+- Changes made offline in a note opened from an earlier visit are sent when the app starts or the connection comes back, without opening that note again.
+- An expired session no longer deletes changes made offline that were not sent yet. Signing out, or turning off "Keep notes I open for offline", asks first when changes would be lost.
+- Pictures and files kept for offline no longer push kept notes out of the device: they have their own limit.
+
 ## [0.9.3] - 2026-12-19
 
 ### Added

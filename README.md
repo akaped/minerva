@@ -210,7 +210,7 @@ Small, focused contributions are welcome; for larger changes, open an issue firs
 
 ## What’s still growing
 
-- **In the browser, Minerva needs a connection.** For offline work, use the desktop app.
+- **In the browser, Minerva works offline with the notes kept on the device:** on by default in the installed app, or turn on "Keep notes I open for offline" in Account → This device. Sharing, AI, imports and administration still need a connection. For whole workspaces offline, use the desktop app.
 - **Desktop installers** (MSI, Flatpak) and automatic updates are not available yet; the app comes as a ZIP or tar archive.
 - **Large teams and very large collections** need more performance work.
 - **AI features** depend on the provider you configure, and their answers still need your judgment.

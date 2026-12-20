@@ -88,6 +88,33 @@ pub(super) fn replace_note(d: &mut Data, note: &Note) -> Result<(), ApiError> {
     );
     Ok(())
 }
+/// A note created on a device with its own collaborative document (offline):
+/// the note becomes what that document says, and the document is stored, so
+/// the device's later updates merge into the same history instead of a second
+/// one derived from the snapshot.
+pub(super) fn adopt(d: &mut Data, note: &Note, raw: &str) -> Result<Note, ApiError> {
+    if raw.len() > 1_500_000 {
+        return Err(bad("Collaboration update too large"));
+    }
+    let bytes = STANDARD
+        .decode(raw)
+        .map_err(|_| bad("Invalid update encoding"))?;
+    let update = Update::decode_v1(&bytes).map_err(|_| bad("Invalid CRDT update"))?;
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(update)
+        .map_err(|_| bad("Invalid CRDT update"))?;
+    let adopted = project(&doc, note)?;
+    let encoded = STANDARD.encode(
+        doc.transact()
+            .encode_state_as_update_v1(&StateVector::default()),
+    );
+    if encoded.len() > 2_500_000 {
+        return Err(bad("Collaborative document reached its storage limit"));
+    }
+    Arc::make_mut(&mut d.collaboration).insert(note.id.clone(), Arc::new(encoded));
+    Ok(adopted)
+}
 /// Gives every note a stored CRDT document, so replicas share one history instead
 /// of each deriving its own from the snapshot, which would duplicate text on merge.
 pub(super) fn ensure(d: &mut Data) -> Result<(), ApiError> {

@@ -164,7 +164,7 @@ export async function renderDashboard(root, app) {
       `<div class="empty">${$t("Your dashboard is empty. Choose Customize to add widgets.")}</div>`
     }</div>`;
     bind();
-    widgets.forEach((w) => fill(w).catch(() => {}));
+    widgets.forEach((w) => fill(w).catch((e) => unavailable(w, e)));
   }
   function frame(w, i) {
     const spec = WIDGETS[w.type];
@@ -380,6 +380,16 @@ export async function renderDashboard(root, app) {
   }
 
   // Widget contents.
+  /** A widget whose data could not be read says so, instead of loading. */
+  function unavailable(w, e) {
+    const body = root.querySelector(`#widget-${w.id}`);
+    if (!body?.querySelector(".widget-loading")) return;
+    body.innerHTML = `<p class="widget-loading">${
+      e?.status === 0
+        ? $t("Not kept on this device. It shows again when you are back online.")
+        : $t("Could not load this widget.")
+    }</p>`;
+  }
   async function fill(w) {
     const body = root.querySelector(`#widget-${w.id}`);
     if (!body) return;

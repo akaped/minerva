@@ -20,6 +20,8 @@ test("sidebar loads only the chosen workspace, follows cursors and preserves oth
     URLSearchParams, location: { search: "", origin: "https://minerva.test" },
     data: null, workspaceId: null, shareMode: false,
     $t: (s) => s, language: () => "en", redrawSidebar() {},
+    // Nothing done offline waits to be added to the lists.
+    overlayQueued: async () => {},
     lastWorkspace: (state) => { assert.equal(state.user.id, "member"); return "b"; },
     noteTabs: { prune: (kept, origin, considered) => pruned.push({ kept, considered }) },
     api: async (path) => {

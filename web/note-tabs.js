@@ -51,6 +51,7 @@ export function createNoteTabs({
   onPhoneBack,
   onChange,
   onGraph,
+  onUnsent = () => {},
 }) {
   let tabs = [],
     active = null,
@@ -428,7 +429,8 @@ export function createNoteTabs({
       else tab.queue.push(deliver);
     });
   }
-  async function flushTab(tab) {
+  /** `closing`: the tab goes, so changes it cannot send come here. */
+  async function flushTab(tab, closing = false) {
     if (tab.file) return;
     if (tab.flushing) return tab.flushing;
     if (!tab.ready) {
@@ -449,7 +451,7 @@ export function createNoteTabs({
         );
       }, 15000);
       requests.set(request, { tab, resolve, reject, timeout });
-      send(tab, "flush", { request });
+      send(tab, "flush", { request, closing });
     });
     try {
       await tab.flushing;
@@ -460,7 +462,7 @@ export function createNoteTabs({
   async function close(key) {
     const tab = tabs.find((t) => t.key === key);
     if (!tab) return;
-    await flushTab(tab);
+    await flushTab(tab, true);
     removeTabs([tab]);
   }
   function removeTabs(removed) {
@@ -581,6 +583,9 @@ export function createNoteTabs({
     }
     if (message.type === "flushed") {
       const r = requests.get(message.request);
+      // Changes the tab could not send (offline): this window sends them.
+      if (message.unsent && tab.origin === location.origin)
+        onUnsent(message.unsent);
       if (r?.tab === tab) {
         clearTimeout(r.timeout);
         requests.delete(message.request);
@@ -614,13 +619,19 @@ export function createNoteTabs({
       const current = tabs.find((tab) => shown && tab.key === active);
       const toSave = new Set(openedOnPhone);
       if (current) toSave.add(current);
-      await Promise.all([...toSave].map(flushTab));
+      await Promise.all(
+        [...toSave].map((tab) => flushTab(tab, openedOnPhone.includes(tab))),
+      );
       shown = false;
       if (openedOnPhone.length) removeTabs(openedOnPhone);
       else place();
     },
     async flush() {
       await Promise.all(tabs.map(flushTab));
+    },
+    /** Whether note `id` of this server is open in a tab. */
+    has(id) {
+      return tabs.some((t) => t.id === id && t.origin === location.origin);
     },
     /**
      * Closes this server's note tabs whose note is gone or in the trash; `kept`
@@ -634,7 +645,7 @@ export function createNoteTabs({
       if (gone.length) removeTabs(gone);
     },
     async clear() {
-      await Promise.all(tabs.map(flushTab));
+      await Promise.all(tabs.map((tab) => flushTab(tab, true)));
       tabs.forEach((t) => {
         clearTimeout(t.timer);
         clearTimeout(t.loadTimer);

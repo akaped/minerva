@@ -241,6 +241,15 @@ fn now() -> u64 {
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
+/// An ID a client chose for something it created: a canonical (lowercase,
+/// hyphenated) UUID, as the server's own, since IDs appear in pages and URLs.
+fn client_note_id(raw: &str) -> Result<String, ApiError> {
+    Uuid::parse_str(raw)
+        .ok()
+        .map(|u| u.hyphenated().to_string())
+        .filter(|canonical| canonical == raw)
+        .ok_or_else(|| bad("Invalid note ID"))
+}
 fn hash_token(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
@@ -1945,6 +1954,25 @@ fn dispatch(
         }
         ("POST", ["notes"]) => {
             let fid = field(&v, "folder_id")?;
+            // A note made on a device while offline brings its own ID, so
+            // sending it again (a lost response) creates it only once.
+            let client_id = match v["id"].as_str() {
+                None => None,
+                Some(raw) => Some(client_note_id(raw)?),
+            };
+            if let Some(existing) = client_id
+                .as_deref()
+                .and_then(|nid| d.notes.iter().find(|n| n.id == nid))
+            {
+                if existing.folder_id != fid {
+                    return Err(ApiError(
+                        StatusCode::CONFLICT,
+                        "A note with this ID already exists".into(),
+                    ));
+                }
+                note_access(d, &u, existing, false)?;
+                return Ok((note_view(existing), None));
+            }
             access(d, &u, &fid, true)?;
             let blocks = match v["markdown"].as_str() {
                 Some(m) if m.len() > 200_000 => {
@@ -1953,8 +1981,8 @@ fn dispatch(
                 Some(m) => mcp::markdown_blocks(m)?,
                 None => vec![Block::new("", 0)],
             };
-            let n = Note {
-                id: id(),
+            let mut n = Note {
+                id: client_id.unwrap_or_else(id),
                 folder_id: fid,
                 title: field(&v, "title")?,
                 icon: "▤".into(),
@@ -1972,6 +2000,11 @@ fn dispatch(
                 record: None,
                 folded: None,
             };
+            // Its collaborative document as written on the device: the note
+            // is what it says, and the device's later changes merge into it.
+            if let Some(raw) = v["crdt"].as_str().filter(|s| !s.is_empty()) {
+                n = collaboration::adopt(d, &n, raw)?;
+            }
             d.notes.push(Arc::new(n.clone()));
             note_view(&n)
         }

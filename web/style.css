@@ -8966,6 +8966,26 @@ body.comments-open .note-pane {
 .offline-bar .icon-button {
   flex: none;
 }
+/* Changes made offline that the server refused: above the offline hint. */
+.offline-bar.attention {
+  bottom: 72px;
+  border-color: var(--alert);
+  color: var(--ink);
+}
+.offline-bar.attention svg {
+  color: var(--alert);
+}
+/* The note a review is about, when it is not the open one. */
+.review-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.review-note svg {
+  width: 18px;
+  height: 18px;
+}
 /* Offline changes to review, as one document. */
 dialog:has(.review-dialog) {
   width: min(760px, 94vw);

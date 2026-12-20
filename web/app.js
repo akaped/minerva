@@ -35,9 +35,25 @@ import {
   watchNote,
   liveSignals,
   noteOfState,
+  newNoteState,
+  encode as encodeState,
+  offlineError,
 } from "./collaboration.js";
+import { UnsentNotes } from "./unsent-notes.js";
+import { createOutbox } from "./outbox.js";
 import { reviewable, wordDiff } from "./offline-review.js";
-import { keepDoc, keptDoc, forgetDocs } from "./offline-docs.js";
+import {
+  keepDoc,
+  keptDoc,
+  keptIds,
+  forgetDoc,
+  forgetDocs,
+  unsentIds,
+  queueOp,
+  queuedOps,
+  updateOp,
+  dropOp,
+} from "./offline-docs.js";
 import { createComments } from "./comments.js";
 import { startNotice, serverPage, withoutNotice } from "./start-notice.js";
 import {
@@ -247,9 +263,19 @@ const pluginsLoaded = loadPlugins();
 let live = null,
   needsBlockRefresh = false,
   blockEditRequest = null;
+// Notes left with changes the server has not received: sent from here.
+const unsent = new UnsentNotes();
+// Actions taken offline (new notes, moves), done once the server answers.
+const outbox = createOutbox({
+  api: (...args) => api(...args),
+  store: { queueOp, queuedOps, updateOp, dropOp },
+  user: () => data?.user?.id,
+});
 function stopLive() {
   blockEditRequest = null;
-  live?.destroy();
+  // Leaving a note never waits for the server: its changes go later.
+  if (live?.unsent && !live.closed && !shareMode) unsent.adopt(live);
+  else live?.destroy();
   live = null;
   comments?.detach();
 }
@@ -352,6 +378,7 @@ const noteTabs =
         },
         onChange: () => changedElsewhere(),
         onGraph: (id) => navigate("graph", id).catch(error),
+        onUnsent: (handoff) => adoptHandoff(handoff).catch(() => {}),
       })
     : null;
 const videos = createYouTubeEmbeds({
@@ -465,7 +492,13 @@ if (isPane) {
     if (e.data.type === "flush") {
       try {
         await flush();
-        paneMessage("flushed", { request: e.data.request });
+        // Offline and not kept on this device: the window around this tab
+        // sends the changes, since closing the tab would lose them.
+        const handoff =
+          e.data.closing && live?.unsent && !live.keep
+            ? live.handoff()
+            : undefined;
+        paneMessage("flushed", { request: e.data.request, unsent: handoff });
       } catch (err) {
         paneMessage("flushed", { request: e.data.request, error: err.message });
       }
@@ -777,7 +810,21 @@ function isEmptyNote(n) {
 /** Opens the journal entry for a date, creating it (and the Journal folder) if needed. */
 async function openJournal(date, ws = workspaceId) {
   await flush();
-  const entry = await api("journal", "POST", { workspace_id: ws, date });
+  let entry;
+  try {
+    entry = await api("journal", "POST", { workspace_id: ws, date });
+  } catch (e) {
+    if (!offlineError(e)) throw e;
+    // Offline: the day's entry, if this device has it.
+    const known = data.notes.find(
+      (n) => n.journal === date && workspaceOfNote(n) === ws,
+    );
+    if (!known)
+      throw new Error(
+        $t("This day has no journal entry on this device yet. It can be made when you are back online."),
+      );
+    return openNote(known.id);
+  }
   await refresh();
   await openNote(entry.id);
   if (entry.created)
@@ -911,6 +958,96 @@ function offlineHint() {
     bar.remove();
   };
   document.body.append(bar);
+  pendingBar().catch(() => {});
+}
+/**
+ * How many changes have not reached the server: notes with unsent changes
+ * (open, left, or kept from an earlier visit) and actions taken offline.
+ */
+async function pendingChanges() {
+  if (!data?.user || shareMode) return { count: 0, failed: [] };
+  const ops = await outbox.list().catch(() => []);
+  const notes = new Set(
+    keepsOffline() ? await unsentIds(data.user.id).catch(() => []) : [],
+  );
+  for (const id of unsent.notes.keys()) notes.add(id);
+  if (live?.unsent) notes.add(live.id);
+  const failed = ops.filter((op) => op.error);
+  return { count: notes.size + ops.length - failed.length, failed };
+}
+/**
+ * Says how many changes wait in the offline hint, and, once online, which
+ * actions taken offline the server refused, to retry or discard.
+ */
+async function pendingBar() {
+  if (isPane) return;
+  const { count, failed } = await pendingChanges();
+  const text = $("#offline-bar span");
+  if (text)
+    text.textContent = count
+      ? $tn(
+          count,
+          "You’re offline. {count} change will sync when you’re back online.",
+          "You’re offline. {count} changes will sync when you’re back online.",
+        )
+      : $t("You’re offline. Your work will sync when you’re back online.");
+  $("#outbox-bar")?.remove();
+  if (!failed.length) return;
+  const bar = document.createElement("div");
+  bar.id = "outbox-bar";
+  bar.className = "offline-bar attention";
+  bar.setAttribute("role", "status");
+  bar.innerHTML = `${icon("cloud-off")}<span>${$tn(failed.length, "{count} change made offline could not be saved.", "{count} changes made offline could not be saved.")}</span><button class="btn" id="outbox-review">${$t("Review")}</button>`;
+  $("#outbox-review", bar).onclick = () => failedDialog().catch(error);
+  document.body.append(bar);
+}
+outbox.onChange(() => pendingBar().catch(() => {}));
+unsent.onCount = () => pendingBar().catch(() => {});
+/** Actions taken offline that the server refused: retry or discard each. */
+async function failedDialog() {
+  const { failed } = await pendingChanges();
+  if (!failed.length) {
+    if (modal.open) modal.close();
+    return;
+  }
+  const title = (id) =>
+    data.notes.find((n) => n.id === id)?.title || $t("Untitled");
+  const folder = (id) => data.folders.find((f) => f.id === id)?.name || "";
+  const what = (op) =>
+    op.kind === "create-note"
+      ? $t("New note “{title}”", { title: title(op.id) })
+      : $t("Move “{title}” to {folder}", {
+          title: title(op.id),
+          folder: folder(op.folder_id),
+        });
+  modal.innerHTML = `<form method="dialog" class="sync-dialog"><h2>${$t("Changes not saved")}</h2><p>${$t("The server refused these changes made offline. Try again, or discard them. A discarded new note is deleted from this device.")}</p><ul class="sync-list conflicts">${failed
+    .map(
+      (op) =>
+        `<li><div><strong>${esc(what(op))}</strong><span>${esc(serverMessage(op.error))}</span></div><div class="share-actions"><button type="button" class="btn" data-discard="${op.key}">${$t("Discard")}</button><button type="button" class="btn primary" data-retry="${op.key}">${$t("Try again")}</button></div></li>`,
+    )
+    .join("")}</ul><footer><button class="btn">${$t("Close")}</button></footer></form>`;
+  $$("[data-retry]", modal).forEach((b) =>
+    b.addEventListener("click", async () => {
+      await outbox.retry(Number(b.dataset.retry));
+      await failedDialog();
+      await refresh().catch(offlineOnly);
+      if (!note) shell();
+    }),
+  );
+  $$("[data-discard]", modal).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const op = failed.find((x) => x.key === Number(b.dataset.discard));
+      await outbox.discard(op.key);
+      if (op.kind === "create-note") {
+        if (note?.id === op.id) await navigate("home");
+        await forgetDoc(op.id).catch(() => {});
+      }
+      await failedDialog();
+      await refresh().catch(offlineOnly);
+      if (!note) shell();
+    }),
+  );
+  if (!modal.open) modal.showModal();
 }
 function showOffline(on) {
   if (!on) return;
@@ -921,19 +1058,105 @@ function showOffline(on) {
 function reachable() {
   offlineDismissed = false;
   $("#offline-bar")?.remove();
+  if (offlineShown) backOnline().catch(() => {});
+}
+/**
+ * Back online (the browser says so, or the server answered again): changes
+ * waiting are sent, and pages shown from this device's copy are read again.
+ */
+let catchingUp = null;
+function backOnline() {
+  catchingUp ||= (async () => {
+    // Changes waiting in the open note, and in notes left, go now.
+    // New notes and moves first: a note's changes wait for the note.
+    await outbox.sendAll().catch(() => {});
+    live?.sync().catch(() => {});
+    unsent.retryAll();
+    sendKept().catch(() => {});
+    pendingBar().catch(() => {});
+    if (!offlineShown) return;
+    offlineShown = false;
+    if (!data || shareMode) return;
+    await refresh().catch(() => {});
+    if (note?.offline_copy) await openNote(note.id).catch(error);
+    else if (!note) shell();
+  })().finally(() => (catchingUp = null));
+  return catchingUp;
 }
 addEventListener("offline", offlineHint);
-addEventListener("online", async () => {
-  reachable();
-  // Changes waiting in the open note go now.
-  live?.sync().catch(() => {});
-  if (!offlineShown) return;
-  offlineShown = false;
-  if (!data || shareMode) return;
-  await refresh().catch(() => {});
-  if (note?.offline_copy) await openNote(note.id).catch(error);
-  else shell();
+addEventListener("online", () => {
+  offlineDismissed = false;
+  $("#offline-bar")?.remove();
+  backOnline().catch(() => {});
 });
+/**
+ * While offline, asks the server now and then whether it answers again: the
+ * browser's "online" event does not come when only the server was down.
+ */
+setInterval(() => {
+  if (!data || shareMode || (!offlineShown && !$("#offline-bar") && !unsent.size))
+    return;
+  fetch("/api/v1/health", { cache: "no-store" })
+    .then((r) => r.ok && r.json())
+    .then((health) => {
+      if (health?.status !== "ok") return;
+      offlineDismissed = false;
+      $("#offline-bar")?.remove();
+      backOnline().catch(() => {});
+    })
+    .catch(() => {});
+}, 15000);
+/** Sends the unsent changes of a note tab that closed offline. */
+async function adoptHandoff(handoff) {
+  if (!handoff?.id || !handoff.pending?.length) return;
+  const c = new Collaboration(handoff.id, api, () => {}, () => {}, () => {});
+  c.keep = { save: async () => {}, load: async () => handoff };
+  await c.restore();
+  // Held here only: kept nowhere else, so it stays until sent.
+  c.keep = null;
+  c.restored = false;
+  c.offlineSince = handoff.offlineSince || Date.now();
+  c.beforeSync = () => outbox.created(handoff.id);
+  c.onReview = (review) =>
+    reviewOffline(
+      review,
+      handoff.id,
+      data?.notes.find((n) => n.id === handoff.id)?.title,
+    );
+  unsent.adopt(c);
+}
+/**
+ * Sends the changes kept on this device for notes that are not open, from an
+ * earlier visit: when the app starts and when the connection comes back. One
+ * window at a time does it.
+ */
+async function sendKept() {
+  if (!data?.user || shareMode || localMode || isPane || !offlineReading())
+    return;
+  const work = async () => {
+    const user = data.user.id;
+    for (const id of await keptIds(user)) {
+      if (live?.id === id || unsent.has(id) || noteTabs?.has(id)) continue;
+      const kept = await keptDoc(user, id).catch(() => null);
+      if (!kept?.pending?.length) continue;
+      const c = new Collaboration(id, api, () => {}, () => {}, () => {});
+      c.keep = {
+        save: (state, pending, base) => keepDoc(user, id, state, pending, base),
+        load: () => keptDoc(user, id),
+      };
+      c.onReview = (review) =>
+        reviewOffline(review, id, data.notes.find((n) => n.id === id)?.title);
+      c.beforeSync = () => outbox.created(id);
+      await c.restore();
+      unsent.adopt(c);
+    }
+  };
+  if (navigator.locks)
+    await navigator.locks.request("minerva-send-kept", { ifAvailable: true }, (lock) =>
+      lock ? work() : null,
+    );
+  else await work();
+}
 async function api(path, method = "GET", body) {
   let r;
   try {
@@ -1037,6 +1260,111 @@ function owner() {
 function editsWorkspace() {
   return owner() || !!currentWorkspace()?.can_edit;
 }
+/** Whether this device keeps notes for offline, so it can act offline. */
+function keepsOffline() {
+  return !!data?.user && offlineReading() && !shareMode && !localMode;
+}
+/** For `.catch`: an offline failure is fine (what is shown stays), others not. */
+function offlineOnly(e) {
+  if (!offlineError(e)) throw e;
+}
+/**
+ * Adds to bootstrap `next` what was done offline and not on the server yet:
+ * notes made here, and notes moved.
+ */
+async function overlayQueued(next) {
+  if (!next?.user || shareMode) return;
+  const ops = await queuedOps(next.user.id).catch(() => []);
+  for (const op of ops) {
+    const listed = next.notes.find((n) => n.id === op.id);
+    if (op.kind === "move-note" && listed) listed.folder_id = op.folder_id;
+    if (op.kind !== "create-note" || listed) continue;
+    const kept = await keptDoc(next.user.id, op.id).catch(() => null);
+    const doc = kept?.state ? noteOfState(kept.state) : null;
+    next.notes.push({
+      id: op.id,
+      folder_id: op.folder_id,
+      title: doc?.title ?? op.title,
+      icon: doc?.icon || "▤",
+      revision: 0,
+      updated_at: Math.floor(op.at / 1000),
+      favorite: !!doc?.favorite,
+      trashed: !!doc?.trashed,
+      archived: !!doc?.archived,
+      cover: doc?.cover || "",
+      tags: doc?.tags || [],
+      journal: null,
+    });
+  }
+}
+/**
+ * Note `id` as this device kept it (its document), when the server cannot be
+ * reached and its copy of the note was not kept: notes made offline, or
+ * pushed out of the kept pages. Null when nothing was kept.
+ */
+async function noteFromKept(id) {
+  if (!keepsOffline()) return null;
+  const kept = await keptDoc(data.user.id, id).catch(() => null);
+  if (!kept?.state) return null;
+  const listed = [
+    ...data.notes,
+    ...(data.archived_notes || []),
+    ...(data.record_notes || []),
+  ].find((n) => n.id === id);
+  const queued = (await outbox.list()).find(
+    (op) => op.kind === "create-note" && op.id === id,
+  );
+  const folder = listed?.folder_id || queued?.folder_id;
+  if (!folder) return null;
+  const doc = noteOfState(kept.state);
+  return {
+    ...(listed || {}),
+    id,
+    folder_id: folder,
+    title: doc.title,
+    icon: doc.icon || "▤",
+    favorite: !!doc.favorite,
+    trashed: !!doc.trashed,
+    archived: !!doc.archived,
+    cover: doc.cover || "",
+    tags: doc.tags || [],
+    blocks: doc.blocks.map((b, i) => ({ ...newBlock(b.markdown, i), id: b.id })),
+    rendered: doc.blocks.map((b) => esc(b.markdown)),
+    revision: listed?.revision || 0,
+    updated_at:
+      listed?.updated_at || Math.floor((queued?.at || Date.now()) / 1000),
+    inline_tags: [],
+    offline_copy: true,
+  };
+}
+/**
+ * Creates a note (`{folder_id, title}`). Offline, with notes kept on this
+ * device, it is made here and created on the server once it answers.
+ */
+async function postNote(body) {
+  try {
+    return await api("notes", "POST", { id: crypto.randomUUID(), ...body });
+  } catch (e) {
+    if (!offlineError(e) || !keepsOffline()) throw e;
+    // A new ID: if the request did reach the server, that note stays apart.
+    const id = crypto.randomUUID();
+    const title = body.title || "Untitled";
+    const state = newNoteState({
+      title,
+      blocks: [{ id: crypto.randomUUID(), markdown: "" }],
+    });
+    await keepDoc(data.user.id, id, state, [], noteOfState(state));
+    await outbox.add({
+      kind: "create-note",
+      id,
+      folder_id: body.folder_id,
+      title,
+      crdt: encodeState(state),
+    });
+    toast($t("Made on this device. It is saved to the server when you are back online."));
+    return { id, folder_id: body.folder_id, title };
+  }
+}
 let refreshGeneration = 0;
 async function refresh() {
   const generation = ++refreshGeneration;
@@ -1064,6 +1392,7 @@ async function refresh() {
       if (generation !== refreshGeneration) return;
     } while (after);
   }
+  await overlayQueued(next);
   if (generation !== refreshGeneration) return;
   data = next;
   workspaceId = selected;
@@ -1349,9 +1678,24 @@ async function syncDialog() {
  * another review replaced this one.
  */
 let reviewing = null;
-function reviewOffline(review) {
-  reviewing?.(null);
+// Reviews waiting for the one shown: of notes left with unsent changes.
+const reviewQueue = [];
+function reviewOffline(review, id = null, title = "") {
+  // A newer review of the same note replaces the one waiting or shown.
+  for (const waiting of reviewQueue.filter((x) => x.id === id)) {
+    reviewQueue.splice(reviewQueue.indexOf(waiting), 1);
+    waiting.resolve(null);
+  }
+  if (reviewing && reviewing.id === id) reviewing(null);
   return new Promise((resolve) => {
+    reviewQueue.push({ id, review, title, resolve });
+    nextReview();
+  });
+}
+function nextReview() {
+  if (reviewing || !reviewQueue.length) return;
+  const { id, review, title, resolve: answer } = reviewQueue.shift();
+  new Promise((resolve) => {
     const decisions = {};
     for (const item of review.items.filter(reviewable)) decisions[item.key] = "mine";
     const label = (x) => {
@@ -1383,7 +1727,7 @@ function reviewOffline(review) {
       return `<div class="review-block change${title}${x.status === "both" ? " conflict" : ""}" data-review="${esc(x.key)}"><span class="review-label">${label(x)}</span><div class="review-text">${diff(x) || `<em>${$t("Empty")}</em>`}</div><div class="review-actions"><button type="button" class="btn" data-choice="theirs">${$t("Discard")}</button><button type="button" class="btn" data-choice="mine">${$t("Approve")}</button></div></div>`;
     };
     modal.close();
-    modal.innerHTML = `<form method="dialog" class="review-dialog"><h2>${$t("Review your offline changes")}</h2><p>${$t("While you were offline, this note also changed on the server. Approve the changes you want to keep; discarding one keeps the server’s version.")}</p><div class="review-doc">${review.items.map(item).join("")}</div><footer><button type="button" class="btn" data-all="theirs">${$t("Discard all")}</button><button type="button" class="btn" data-all="mine">${$t("Approve all")}</button><button class="btn primary" value="apply">${$t("Apply")}</button></footer></form>`;
+    modal.innerHTML = `<form method="dialog" class="review-dialog"><h2>${$t("Review your offline changes")}</h2>${title && id !== note?.id ? `<p class="review-note">${icon("note")}<strong>${esc(title)}</strong></p>` : ""}<p>${$t("While you were offline, this note also changed on the server. Approve the changes you want to keep; discarding one keeps the server’s version.")}</p><div class="review-doc">${review.items.map(item).join("")}</div><footer><button type="button" class="btn" data-all="theirs">${$t("Discard all")}</button><button type="button" class="btn" data-all="mine">${$t("Approve all")}</button><button class="btn primary" value="apply">${$t("Apply")}</button></footer></form>`;
     const draw = () =>
       $$("[data-review]", modal).forEach((el) => {
         const choice = decisions[el.dataset.review];
@@ -1416,12 +1760,16 @@ function reviewOffline(review) {
       resolve(value);
     };
     const settle = (value) => done(value);
+    settle.id = id;
     const closed = () => done({ ...decisions });
     reviewing = settle;
     modal.addEventListener("cancel", stay);
     modal.addEventListener("close", closed);
     draw();
     modal.showModal();
+  }).then((value) => {
+    answer(value);
+    nextReview();
   });
 }
 /** Settles a record conflict using its archived copy of the offline values. */
@@ -1539,6 +1887,9 @@ async function afterSignIn() {
   firstSignIn();
   offerClipper();
   if (!localMode && !isPane) startWorker();
+  outbox.sendAll().finally(() => sendKept()).catch(() => {});
+  offlineNotice();
+  setTimeout(() => keepLikely().catch(() => {}), 5000);
   if (new URLSearchParams(location.search).get("next") === "capture")
     return location.assign("/capture");
   if (initialNote) await openNote(initialNote, { block: initialBlock });
@@ -1953,7 +2304,22 @@ function shell() {
   action($("#logout"), "click", async () => {
     await noteTabs?.clear();
     await flush();
+    // Changes that have not reached the server are lost on signing out.
+    await outbox.sendAll().catch(() => {});
+    const { count, failed } = await pendingChanges();
+    if (
+      count + failed.length &&
+      !confirm(
+        $tn(
+          count + failed.length,
+          "{count} change has not reached the server yet. Signing out deletes it from this device. Sign out anyway?",
+          "{count} changes have not reached the server yet. Signing out deletes them from this device. Sign out anyway?",
+        ),
+      )
+    )
+      return;
     stopLive();
+    unsent.clear();
     await forgetDocs();
     await api("logout", "POST");
     login();
@@ -2137,7 +2503,10 @@ async function navigate(v, f = null) {
   note = null;
   folderId = f;
   view = v;
-  await refresh();
+  // Offline with nothing kept: the pages already loaded still show.
+  await refresh().catch((e) => {
+    if (!offlineError(e) || !data) throw e;
+  });
   shell();
   placeShown();
 }
@@ -2376,8 +2745,8 @@ function createNote() {
     $t("Give your note a name. You can always change it later."),
     `<label>${$t("Note title")}<input name="title" placeholder="${$t("Untitled idea")}" required maxlength="200" autofocus></label><label>${$t("Folder")}<select name="folder_id">${folderOptions()}</select></label>`,
     async (v) => {
-      const n = await api("notes", "POST", v);
-      await refresh();
+      const n = await postNote(v);
+      await refresh().catch(offlineOnly);
       await openNote(n.id);
     },
     "Create note",
@@ -2452,11 +2821,24 @@ async function openNote(id, { split = false, block = null } = {}) {
     return;
   }
   await flush();
+  // A note made offline is created on the server first, when it answers.
+  await outbox.created(id).catch(() => {});
+  // The note first: offline, one not kept here leaves the open one as it is.
+  let next;
+  try {
+    next = await api("notes/" + id);
+  } catch (e) {
+    // Offline: what this device kept of it, if the server's copy was not.
+    next = offlineError(e) ? await noteFromKept(id) : null;
+    if (!next) throw e;
+  }
   videos.stop();
   stopLive();
   localGraph?.destroy();
   localGraph = null;
-  note = await api("notes/" + id);
+  // Changes left unsent in this note go first, or stay kept to start from.
+  await unsent.release(id);
+  note = next;
   const noteWorkspace = workspaceOfNote(note);
   if (noteWorkspace && noteWorkspace !== workspaceId) {
     workspaceId = noteWorkspace;
@@ -2502,7 +2884,8 @@ async function openNote(id, { split = false, block = null } = {}) {
     },
   );
   live.presence = blockPresence;
-  live.onReview = reviewOffline;
+  live.onReview = (review) => reviewOffline(review, id, note?.title);
+  live.beforeSync = () => outbox.created(id);
   if (keepHere)
     live.keep = {
       save: (state, pending, base) =>
@@ -7265,7 +7648,25 @@ function deviceHTML() {
 function bindDevice() {
   bindThemeSelect();
   action($("#interface-language"), "change", (e) => setLanguage(e.target.value));
-  action($("#offline-reading"), "change", (e) => {
+  action($("#offline-reading"), "change", async (e) => {
+    if (!e.target.checked) {
+      // Turning it off deletes changes not sent yet: send them, or ask.
+      await outbox.sendAll().catch(() => {});
+      const { count, failed } = await pendingChanges();
+      if (
+        count + failed.length &&
+        !confirm(
+          $tn(
+            count + failed.length,
+            "{count} change has not reached the server yet. Turning this off deletes it from this device. Turn it off anyway?",
+            "{count} changes have not reached the server yet. Turning this off deletes them from this device. Turn it off anyway?",
+          ),
+        )
+      ) {
+        e.target.checked = true;
+        return;
+      }
+    }
     setOfflineReading(e.target.checked);
     toast(
       e.target.checked
@@ -7335,6 +7736,58 @@ async function unsubscribePush() {
  * Keeps every note of the open workspace on this device, for offline: the
  * note (kept by the service worker as it is fetched) and its document.
  */
+/**
+ * Keeps note `id` on this device for offline: the note (kept by the service
+ * worker as it is fetched) and its document. Changes made here offline and
+ * not sent yet are never replaced.
+ */
+async function keepNote(id) {
+  await api("notes/" + id);
+  const before = await keptDoc(data.user.id, id).catch(() => null);
+  if (before?.pending?.length) return;
+  const { update } = await api(`notes/${id}/sync`, "POST", { update: "" });
+  const state = Uint8Array.from(atob(update), (c) => c.charCodeAt(0));
+  await keepDoc(data.user.id, id, state, [], noteOfState(state));
+}
+/**
+ * With notes kept for offline, keeps the open workspace's favourites and the
+ * notes changed most recently too, quietly, once a session: what is likely to
+ * be wanted without a connection. Notes kept already are skipped.
+ */
+let keptSome = false;
+async function keepLikely() {
+  if (keptSome || !keepsOffline() || isPane || !navigator.onLine) return;
+  keptSome = true;
+  const notes = workspaceNotes().filter((n) => !n.trashed && !n.archived);
+  const recent = [...notes]
+    .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))
+    .slice(0, 30);
+  const wanted = [...new Set([...notes.filter((n) => n.favorite), ...recent])];
+  for (const n of wanted.slice(0, 60)) {
+    if (await keptDoc(data.user.id, n.id).catch(() => null)) continue;
+    try {
+      await keepNote(n.id);
+    } catch (e) {
+      if (offlineError(e)) return;
+    }
+    // Gently: other requests go first.
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+/**
+ * Says once, in the installed app, that notes are kept on this device for
+ * offline (on there unless turned off), and where to turn it off.
+ */
+function offlineNotice() {
+  if (!installed() || !keepsOffline() || isPane) return;
+  try {
+    if (localStorage.getItem("minerva-offline-notice")) return;
+    localStorage.setItem("minerva-offline-notice", "1");
+  } catch {
+    return;
+  }
+  toast($t("Notes you open are kept on this device, so they work offline. Turn this off in Account → This device."));
+}
 async function keepWorkspace(button) {
   const list = workspaceNotes().filter((n) => !n.trashed);
   const progress = $("#keep-progress");
@@ -7342,16 +7795,7 @@ async function keepWorkspace(button) {
   let kept = 0;
   try {
     for (const n of list) {
-      await api("notes/" + n.id);
-      // Changes made here offline and not sent yet are never replaced.
-      const before = await keptDoc(data.user.id, n.id).catch(() => null);
-      if (!before?.pending?.length) {
-        const { update } = await api(`notes/${n.id}/sync`, "POST", {
-          update: "",
-        });
-        const state = Uint8Array.from(atob(update), (c) => c.charCodeAt(0));
-        await keepDoc(data.user.id, n.id, state, [], noteOfState(state));
-      }
+      await keepNote(n.id);
       kept++;
       if (progress)
         progress.textContent = $t("{count} of {total} kept", {
@@ -8102,10 +8546,16 @@ async function updateNote(id, change) {
 }
 async function moveNote(id, folder) {
   await flush();
-  await api(`notes/${id}`, "PATCH", { folder_id: folder });
+  try {
+    await api(`notes/${id}`, "PATCH", { folder_id: folder });
+  } catch (e) {
+    // Offline: moved here now, and on the server once it answers.
+    if (!offlineError(e) || !keepsOffline()) throw e;
+    await outbox.add({ kind: "move-note", id, folder_id: folder });
+  }
   openFolders.add(folder);
   saveSet("minerva.tree.open", openFolders);
-  await refresh();
+  await refresh().catch(offlineOnly);
   if (note?.id === id) note.folder_id = folder;
   shell();
   toast($t("Moved to {value}", { value: data.folders.find((f) => f.id === folder)?.name }));
@@ -8182,13 +8632,13 @@ function renameFolder(id) {
   );
 }
 async function newNoteIn(folder) {
-  const n = await api("notes", "POST", {
+  const n = await postNote({
     folder_id: folder,
     title: "Untitled",
   });
   openFolders.add(folder);
   saveSet("minerva.tree.open", openFolders);
-  await refresh();
+  await refresh().catch(offlineOnly);
   await openNote(n.id);
   $("#note-title")?.select();
 }
@@ -11086,7 +11536,9 @@ document.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("beforeunload", (e) => {
-  if (dirty || dbDrafts.size || dbSaves.size) {
+  // Notes left with changes sent from here alone (not kept on this device).
+  const held = [...unsent.notes.values()].some((l) => !l.keep);
+  if (dirty || held || dbDrafts.size || dbSaves.size) {
     e.preventDefault();
     e.returnValue = "";
   }
@@ -11164,6 +11616,9 @@ function sharedUnavailable() {
     }
     await refresh();
     if (!localMode && !isPane) startWorker();
+    outbox.sendAll().finally(() => sendKept()).catch(() => {});
+    offlineNotice();
+    setTimeout(() => keepLikely().catch(() => {}), 5000);
     // Opened from another place's workspace menu: that workspace first.
     const asked = new URLSearchParams(location.search).get("workspace");
     if (asked && data.workspaces.some((x) => x.id === asked))
