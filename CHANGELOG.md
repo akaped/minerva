@@ -10,6 +10,8 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-20
+
 ### Added
 
 - Create notes and move notes between folders while offline, in the installed app or with "Keep notes I open for offline" on. A note made offline opens and can be edited at once, shows in the sidebar, and is created on the server (once, however often it is retried) when you are back online, with everything you wrote in it.
