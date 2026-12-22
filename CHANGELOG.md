@@ -10,6 +10,8 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-22
+
 ### Added
 
 - In the desktop app, the workspace menu on a server's page lists this computer and your other servers with their workspaces, so you can switch straight to any of them. The app draws that list itself: a server's page cannot read which other servers you use.
