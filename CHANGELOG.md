@@ -10,6 +10,10 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+### Fixed
+
+- `docker-compose.yml` now passes the single sign-on settings (`MINERVA_OIDC_…`), `MINERVA_LANGUAGE` and `MINERVA_MCP_OAUTH` to the server; set in `.env`, they had no effect. Both example settings files list every setting.
+
 ## [0.9.4] - 2026-12-20
 
 ### Added

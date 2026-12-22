@@ -32,9 +32,18 @@ services:
       # The header your proxy puts the client's address in (X-Forwarded-For,
       # or CF-Connecting-IP for a Cloudflare Tunnel), for sign-in limits.
       MINERVA_CLIENT_IP_HEADER: ${MINERVA_CLIENT_IP_HEADER:-}
+      # Language for new accounts and emails: en or it.
+      MINERVA_LANGUAGE: ${MINERVA_LANGUAGE:-}
       MINERVA_SITE_NAME: ${MINERVA_SITE_NAME:-}
       MINERVA_TOTP_ISSUER: ${MINERVA_TOTP_ISSUER:-}
       MINERVA_ATTACHMENT_STORAGE_GB: ${MINERVA_ATTACHMENT_STORAGE_GB:-}
+      # Single sign-on with OpenID Connect (docs/setup.md).
+      MINERVA_OIDC_ISSUER: ${MINERVA_OIDC_ISSUER:-}
+      MINERVA_OIDC_CLIENT_ID: ${MINERVA_OIDC_CLIENT_ID:-}
+      MINERVA_OIDC_CLIENT_SECRET: ${MINERVA_OIDC_CLIENT_SECRET:-}
+      MINERVA_OIDC_NAME: ${MINERVA_OIDC_NAME:-}
+      MINERVA_OIDC_CREATE_DOMAINS: ${MINERVA_OIDC_CREATE_DOMAINS:-}
+      MINERVA_OIDC_REQUIRED: ${MINERVA_OIDC_REQUIRED:-}
       MINERVA_SMTP_HOST: ${MINERVA_SMTP_HOST:-}
       MINERVA_SMTP_PORT: ${MINERVA_SMTP_PORT:-}
       MINERVA_SMTP_SECURITY: ${MINERVA_SMTP_SECURITY:-}
@@ -43,6 +52,8 @@ services:
       MINERVA_MAIL_FROM: ${MINERVA_MAIL_FROM:-}
       # Public theme for pages without a site, e.g. paper (see plugins/public-notes-themes).
       MINERVA_PUBLIC_THEME: ${MINERVA_PUBLIC_THEME:-}
+      # 1 lets MCP clients connect with OAuth (docs/mcp.md).
+      MINERVA_MCP_OAUTH: ${MINERVA_MCP_OAUTH:-}
       MINERVA_EMBED_ORIGINS: ${MINERVA_EMBED_ORIGINS:-}
       # Optional learning-plugin transcription, using an existing encrypted AI profile.
       MINERVA_CHATGPT_CLIENT_ID: ${MINERVA_CHATGPT_CLIENT_ID:-}
