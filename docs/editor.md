@@ -12,7 +12,7 @@ A note is a list of **blocks**. Each block's content is a piece of Markdown: a p
 A block is shown in one of two ways:
 
 1. **Rendered.** The server turns the block's Markdown into sanitized HTML (`POST /render`, pulldown-cmark plus Minerva's own syntax: highlights, cloze, note links, tags, mentions, ⏰ times, database embeds, `[[toc]]`, math, callouts). The app caches the HTML by Markdown, so unchanged blocks never go back to the server.
-2. **Edited.** Clicking a block (or pressing Enter on it) replaces its HTML with a `<textarea>` holding its Markdown. A layer under the field (`web/live-preview.js`) shows the same text with markers dimmed and marked text styled: bold, italics, links, code, highlights, and headings at their size. The field's own text is transparent, so the cursor, selection, typing, input methods and undo are all the browser's own.
+2. **Edited.** Clicking a block (or pressing Enter on it) replaces its HTML with a `<textarea>` holding its Markdown, at once: the server is told meanwhile, and if someone else opened the block a moment earlier it closes again and what was typed is taken back. A layer under the field (`web/live-preview.js`) shows the same text with markers dimmed and marked text styled: bold, italics, links, code, highlights, and headings at their size. The field's own text is transparent, so the cursor, selection, typing, input methods and undo are all the browser's own.
 
 Leaving a block renders it again. Keys in the field split blocks (Enter), merge them (Backspace at the start, Delete at the end), move between them (↑/↓ at the edges), indent them (Tab), and fold them (Ctrl+↑/↓). Whole blocks are selected with Shift+click or Shift+↑/↓ past the edge.
 

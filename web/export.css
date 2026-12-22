@@ -193,6 +193,24 @@ mark {
   background: #fff1a8;
   color: inherit;
 }
+.mark-yellow {
+  background: #fff1a8;
+}
+.mark-orange {
+  background: #ffd9b0;
+}
+.mark-pink {
+  background: #ffd0e0;
+}
+.mark-purple {
+  background: #e5d6fb;
+}
+.mark-blue {
+  background: #cfe3fb;
+}
+.mark-green {
+  background: #cdeccb;
+}
 .tag {
   display: inline-block;
   padding: 0 7px;

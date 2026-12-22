@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   toggleWrap,
+  changeEnd,
   linkSelection,
   noteLink,
   linkQuery,
@@ -146,4 +147,16 @@ test("blocks turn into other kinds, keeping indentation and text", () => {
   assert.equal(turnInto("> quoted", "todo"), "- [ ] quoted");
   assert.equal(turnInto("12) item", "text"), "item");
   assert.equal(turnInto("#tag stays", "quote"), "> #tag stays");
+});
+
+test("the cursor goes to the end of what an undo changed", () => {
+  assert.equal(changeEnd("one two", "one"), 3);
+  assert.equal(changeEnd("one", "one two"), 7);
+  assert.equal(changeEnd("a b c", "a X c"), 3);
+  assert.equal(changeEnd("a **b** c", "a b c"), 3);
+  // Text taken away that ends like what is left.
+  assert.equal(changeEnd("beta gamma", "beta"), 4);
+  assert.equal(changeEnd("same", "same"), 4);
+  assert.equal(changeEnd("aaa", "aa"), 2);
+  assert.equal(changeEnd("", ""), 0);
 });

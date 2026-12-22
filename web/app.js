@@ -26,7 +26,9 @@ import {
 } from "./note-tabs.js";
 import { renderAIChat, renderAISettings, stopAI } from "./ai.js";
 import { createWritingAssist } from "./ai-writing.js";
-import { attachPreview, previewHTML, headingLevel } from "./live-preview.js";
+import {
+  cursorPlace,
+  offsetAt, attachPreview, previewHTML, headingLevel } from "./live-preview.js";
 import { renderDashboard } from "./dashboard.js";
 import { emojiPicker } from "./emoji-picker.js";
 import { splitMarkdown, blockCommands, highlightSnippet, slashCommandContext } from "./markdown.js";
@@ -113,10 +115,13 @@ import {
   replaceAll,
   countWords,
   normalizeTag,
+  changeEnd,
   htmlToMarkdown,
   turnInto,
   BLOCK_KINDS,
 } from "./editor-tools.js";
+import { HIGHLIGHT_COLORS, toggleHighlight } from "./highlights.js";
+import { dropIndex, edgeSpeed, scrollerOf } from "./block-drag.js";
 ("use strict");
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -261,8 +266,7 @@ applyTheme();
 systemTheme.addEventListener("change", applyTheme);
 const pluginsLoaded = loadPlugins();
 let live = null,
-  needsBlockRefresh = false,
-  blockEditRequest = null;
+  needsBlockRefresh = false;
 // Notes left with changes the server has not received: sent from here.
 const unsent = new UnsentNotes();
 // Actions taken offline (new notes, moves), done once the server answers.
@@ -272,7 +276,6 @@ const outbox = createOutbox({
   user: () => data?.user?.id,
 });
 function stopLive() {
-  blockEditRequest = null;
   // Leaving a note never waits for the server: its changes go later.
   if (live?.unsent && !live.closed && !shareMode) unsent.adopt(live);
   else live?.destroy();
@@ -3025,6 +3028,10 @@ function receiveLive(snapshot, result) {
     open.blur();
     // A window in the background gets no blur event; close the block anyway.
     if (open.isConnected) open.onblur?.();
+    undoRefused(
+      result.denied_block,
+      result.note.blocks.find((b) => b.id === result.denied_block)?.markdown,
+    );
     toast($t("{value} is already editing this block.", { value: holder ? holder.name : $t("Someone") }));
   }
   if ($("#presence"))
@@ -3192,7 +3199,6 @@ function queueSave() {
   return saveChain;
 }
 async function flush() {
-  blockEditRequest = null;
   if (document.activeElement?.matches(".block textarea"))
     document.activeElement.blur();
   if (document.activeElement?.id === "note-title")
@@ -3380,7 +3386,7 @@ function renderEditor() {
     toast($t("Embed copied. Paste it into another note to show this one there."));
   });
   action($("#history"), "click", history);
-  action($("#attachments"), "click", attachmentDialog);
+  action($("#attachments"), "click", () => attachmentDialog());
   action($("#ask-note"), "click", () => askAI({ kind: "note", id: note.id }));
   action($("#comments-toggle"), "click", () => comments.toggle());
   action($("#add-block"), "click", async () => {
@@ -3545,8 +3551,8 @@ async function insertToggle(existingId) {
   const i = note.blocks.indexOf(b);
   note.blocks.splice(i + 1, 0, child);
   note.rendered.splice(i + 1, 0, "");
-  note.rendered[i] = await renderMarkdown(b.markdown);
   markDirty();
+  note.rendered[i] = await renderMarkdown(b.markdown);
   renderBlocks();
   editBlock(child.id);
   await queueSave();
@@ -4165,12 +4171,12 @@ async function replaceMatches(everything) {
     exact = $("#find-case").checked;
   live?.boundary();
   let replaced = 0;
+  const changed = [];
   const targets = everything
     ? [...new Set(finder.matches.map((m) => m.id))]
     : [finder.matches[finder.index].id];
   for (const id of targets) {
-    const i = note.blocks.findIndex((b) => b.id === id);
-    const block = note.blocks[i];
+    const block = note.blocks.find((b) => b.id === id);
     if (everything) {
       const result = replaceAll(block.markdown, query, replacement, exact);
       block.markdown = result.text;
@@ -4183,9 +4189,14 @@ async function replaceMatches(everything) {
         block.markdown.slice(m.end);
       replaced = 1;
     }
-    note.rendered[i] = await renderMarkdown(block.markdown);
+    changed.push(block);
   }
   markDirty();
+  for (const block of changed) {
+    const html = await renderMarkdown(block.markdown);
+    const i = note.blocks.findIndex((b) => b.id === block.id);
+    if (i >= 0) note.rendered[i] = html;
+  }
   renderBlocks();
   queueSave().catch(() => {});
   announce($tn(replaced, "Replaced {count} match", "Replaced {count} matches"));
@@ -4375,56 +4386,142 @@ async function moveBlock(i, j) {
   note.blocks.splice(j, 0, block);
   note.rendered.splice(j, 0, html);
   markDirty();
-  renderBlocks();
+  moveBlockElement(j);
   announce($t("Block moved to position {value}", { value: j + 1 }));
   await queueSave();
 }
-/** Drags a block by its handle; a line shows where it will land. */
 // When a block was last dropped: the click that ends a drag opens no menu.
 let droppedAt = 0;
+/**
+ * Drags a block by its handle: the block follows the pointer, a line shows where
+ * it will land, and the page scrolls while the pointer is near its top or
+ * bottom. Escape puts the block back.
+ */
 function dragBlock(e, el, id) {
   if (e.button !== 0 || !editable()) return;
   e.preventDefault();
   const root = $("#blocks"),
-    line = document.createElement("div");
+    scroller = scrollerOf(root),
+    line = document.createElement("div"),
+    startY = e.clientY;
   line.className = "block-drop-line";
-  root.append(line);
-  el.classList.add("dragging");
-  document.body.classList.add("dragging-block");
-  let target = null;
-  const move = (ev) => {
-    const others = $$(".block", root).filter((b) => b !== el);
-    const after = others.find((b) => {
+  // The drag goes on outside the window, or this pane of it.
+  e.currentTarget.setPointerCapture?.(e.pointerId);
+  let pointerY = startY,
+    dragging = false,
+    frame = 0,
+    last = 0,
+    owed = 0, // less than a pixel left to scroll
+    grabbed = 0, // the pointer's distance from the block's top
+    boxes = null, // the other blocks, measured from the top of `root`
+    own = null,
+    height = 0,
+    target = null;
+  // Blocks are measured once, not at every move, which is slow in long notes.
+  const resized = new ResizeObserver(() => (boxes = null));
+  const measure = () => {
+    // The blocks may have been redrawn (someone else's change arrived).
+    if (!el.isConnected)
+      el = $(`[data-block="${CSS.escape(id)}"]`, root) || el;
+    el.style.transform = "";
+    el.classList.add("dragging");
+    if (!line.isConnected) root.append(line);
+    const area = root.getBoundingClientRect();
+    const box = (b) => {
       const r = b.getBoundingClientRect();
-      return ev.clientY < r.top + r.height / 2;
-    });
-    target = after ? after.dataset.block : "";
-    const top = after
-      ? after.offsetTop - 2
-      : others.length
-        ? others.at(-1).offsetTop + others.at(-1).offsetHeight
-        : 0;
-    line.style.top = `${top}px`;
+      return { id: b.dataset.block, top: r.top - area.top, bottom: r.bottom - area.top };
+    };
+    height = area.height;
+    own = box(el);
+    boxes = $$(".block", root)
+      .filter((b) => b !== el && b.offsetHeight)
+      .map(box);
   };
-  const up = async () => {
+  const scroll = (seconds) => {
+    const page = scroller === document.scrollingElement;
+    const view = page
+      ? { top: 0, bottom: innerHeight }
+      : scroller.getBoundingClientRect();
+    // The note's toolbar stays at the top, over the blocks.
+    const bar = $(".editor-toolbar")?.getBoundingClientRect();
+    const top = bar && bar.top <= view.top + 1 ? Math.max(view.top, bar.bottom) : view.top;
+    const speed = edgeSpeed(pointerY, top, view.bottom);
+    owed = speed ? owed + speed * seconds : 0;
+    const step = Math.trunc(owed);
+    owed -= step;
+    if (step) scroller.scrollTop += step;
+  };
+  const draw = (now) => {
+    if (!root.isConnected) return finish(false);
+    frame = requestAnimationFrame(draw);
+    scroll(Math.min(0.05, (now - last) / 1000));
+    last = now;
+    if (!boxes || !el.isConnected || !line.isConnected) measure();
+    const y = pointerY - root.getBoundingClientRect().top;
+    const at = dropIndex(boxes, y);
+    target = boxes[at]?.id ?? "";
+    const lineY = boxes[at] ? boxes[at].top - 2 : (boxes.at(-1)?.bottom ?? 0);
+    line.style.transform = `translateY(${lineY}px)`;
+    // Kept among the blocks, so that it never makes the page longer.
+    const top = Math.max(0, Math.min(height - (own.bottom - own.top), y - grabbed));
+    el.style.transform = `translateY(${top - own.top}px)`;
+  };
+  const move = (ev) => {
+    if (ev.pointerId !== e.pointerId) return;
+    pointerY = ev.clientY;
+    // A click with an unsteady hand is still a click.
+    if (dragging || Math.abs(pointerY - startY) < 4) return;
+    dragging = true;
+    window.focus(); // this tab's frame, so that Escape reaches it
+    document.body.classList.add("dragging-block");
+    measure();
+    grabbed = startY - root.getBoundingClientRect().top - own.top;
+    resized.observe(root);
+    last = performance.now();
+    frame = requestAnimationFrame(draw);
+  };
+  const finish = (drop) => {
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", up);
-    removeEventListener("pointercancel", up);
+    removeEventListener("pointercancel", cancel);
+    removeEventListener("keydown", key, true);
+    cancelAnimationFrame(frame);
+    resized.disconnect();
     line.remove();
     el.classList.remove("dragging");
+    el.style.transform = "";
     document.body.classList.remove("dragging-block");
-    if (target === null) return;
+    if (!dragging) return;
     droppedAt = performance.now();
+    if (!drop || target === null || !root.isConnected) return;
     const i = note.blocks.findIndex((b) => b.id === id);
     let j = target
       ? note.blocks.findIndex((b) => b.id === target)
       : note.blocks.length;
     if (j > i) j -= 1;
-    await moveBlock(i, j).catch(error);
+    moveBlock(i, j).catch(error);
+  };
+  const up = (ev) => {
+    if (ev.pointerId !== e.pointerId) return;
+    pointerY = ev.clientY;
+    // Where it was released, even if no frame was drawn since.
+    if (dragging && boxes && root.isConnected)
+      target =
+        boxes[dropIndex(boxes, pointerY - root.getBoundingClientRect().top)]
+          ?.id ?? "";
+    finish(true);
+  };
+  const cancel = (ev) => ev.pointerId === e.pointerId && finish(false);
+  const key = (ev) => {
+    if (ev.key !== "Escape" || !dragging) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    finish(false);
   };
   addEventListener("pointermove", move);
   addEventListener("pointerup", up);
-  addEventListener("pointercancel", up);
+  addEventListener("pointercancel", cancel);
+  addEventListener("keydown", key, true);
 }
 /**
  * Copying a selection across blocks puts the blocks' Markdown on the clipboard
@@ -4588,14 +4685,16 @@ const selectionFree = () =>
 async function changeSelectedBlocks(change, message) {
   if (!selectionFree()) return;
   live?.boundary();
+  const chosen = note.blocks.filter((b) => selectedBlocks.includes(b.id));
+  for (const b of chosen) b.markdown = change(b.markdown);
+  markDirty();
   await Promise.all(
-    note.blocks.map(async (b, i) => {
-      if (!selectedBlocks.includes(b.id)) return;
-      b.markdown = change(b.markdown);
-      note.rendered[i] = await renderMarkdown(b.markdown);
+    chosen.map(async (b) => {
+      const html = await renderMarkdown(b.markdown);
+      const i = note.blocks.findIndex((x) => x.id === b.id);
+      if (i >= 0) note.rendered[i] = html;
     }),
   );
-  markDirty();
   renderBlocks();
   drawBlockSelection();
   announce(message);
@@ -4890,8 +4989,11 @@ async function setBlockMarkdown(id, markdown) {
   if (i < 0 || !editable()) return;
   live?.boundary();
   note.blocks[i].markdown = markdown;
-  note.rendered[i] = await renderMarkdown(markdown);
   markDirty();
+  const html = await renderMarkdown(markdown);
+  const at = note.blocks.findIndex((b) => b.id === id);
+  if (at < 0) return;
+  note.rendered[at] = html;
   renderBlocks();
   await queueSave();
 }
@@ -4963,6 +5065,7 @@ function fillContents() {
       if (!m) return null;
       const text = m[2]
         .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/==\{(?:yellow|orange|pink|purple|blue|green)\}/g, "")
         .replace(/[*_`~=]/g, "")
         .replace(/(^|\s)#[\w/-]+/g, "")
         .trim();
@@ -5004,8 +5107,12 @@ function bindBlock(el) {
     b.markdown = b.markdown.replace(/\[([ xX])\]/, (_, v) =>
       v === " " ? "[x]" : "[ ]",
     );
-    note.rendered[i] = await renderMarkdown(b.markdown);
+    // Before waiting: a save finishing meanwhile would bring the old text back.
     markDirty();
+    const html = await renderMarkdown(b.markdown);
+    const at = note.blocks.findIndex((x) => x.id === id);
+    if (at < 0) return;
+    note.rendered[at] = html;
     renderBlocks();
     await queueSave();
   });
@@ -5141,6 +5248,18 @@ function insertBlockElements(at, blocks) {
   added.forEach(bindBlock);
   blocksChanged();
 }
+/** Puts the element of the block now at index `at` in its place, without a redraw. */
+function moveBlockElement(at) {
+  const root = $("#blocks");
+  const find = (b) =>
+    b && $(`:scope > [data-block="${CSS.escape(b.id)}"]`, root);
+  const el = mode === "document" && root && find(note.blocks[at]);
+  const next = note.blocks[at + 1];
+  const before = next ? find(next) : $(":scope > .peer-layer", root);
+  if (!el || (next && !before)) return renderBlocks();
+  root.insertBefore(el, before);
+  blocksChanged();
+}
 /** Removes a block's element without a redraw. */
 function removeBlockElement(id) {
   if (mode !== "document") return renderBlocks();
@@ -5213,7 +5332,22 @@ const FORMATS = {
   code: ["`", "Inline code", "Ctrl+E"],
   highlight: ["==", "Highlight", "Ctrl+Shift+H"],
 };
+// The colour highlighted with last, on this device ("": the theme's own).
+const HIGHLIGHT_KEY = "minerva.highlight";
+function lastHighlight() {
+  const color = localStorage.getItem(HIGHLIGHT_KEY) || "";
+  return HIGHLIGHT_COLORS.some(([name]) => name === color) ? color : "";
+}
+/** Highlights the selection in the colour used last, or clears its highlight. */
+function highlightChange(ta) {
+  const at = [ta.value, ta.selectionStart, ta.selectionEnd];
+  const clear = toggleHighlight(...at, null);
+  return clear.from === clear.to && !clear.text
+    ? toggleHighlight(...at, lastHighlight())
+    : clear;
+}
 function applyFormat(ta, format) {
+  if (format === "highlight") return replaceRange(ta, highlightChange(ta));
   const change =
     format === "link"
       ? linkSelection(ta.value, ta.selectionStart, ta.selectionEnd)
@@ -5276,6 +5410,7 @@ function openWritingAssist(ta) {
 /** Floating toolbar shown above a block while text in it is selected. */
 function updateFormatBar(ta) {
   const block = ta.closest(".block");
+  if (!block) return; // closed since the selection changed
   let bar = $(".format-bar", block);
   if (ta.selectionStart === ta.selectionEnd || document.activeElement !== ta) {
     bar?.remove();
@@ -5291,36 +5426,51 @@ function updateFormatBar(ta) {
 }
 function bindFormatBar(bar, apply) {
   bar.innerHTML = formatButtons();
-  const style = $("[data-style-toggle]", bar);
-  const options = $(".format-style-options", bar);
-  style.onclick = () => {
-    options.hidden = !options.hidden;
-    style.setAttribute("aria-expanded", String(!options.hidden));
+  // Buttons that open a row of choices under the bar, one row at a time.
+  const rows = [
+    [$("[data-style-toggle]", bar), $(".format-style-options", bar)],
+    [$("[data-color-toggle]", bar), $(".format-color-options", bar)],
+  ];
+  const show = (open) => {
+    for (const [toggle, options] of rows) {
+      options.hidden = options !== open;
+      toggle.setAttribute("aria-expanded", String(options === open));
+    }
   };
+  for (const [toggle, options] of rows)
+    toggle.onclick = () => show(options.hidden ? options : null);
   for (const button of $$("button", bar)) {
     // Keep the selection intact when using a pointer or touch.
     button.setAttribute("aria-label", button.title);
     button.addEventListener("mousedown", (event) => event.preventDefault());
-    if (button !== style)
+    if (!rows.some(([toggle]) => toggle === button))
       button.onclick = () => {
-        options.hidden = true;
-        style.setAttribute("aria-expanded", "false");
+        show(null);
         apply(button.dataset);
       };
   }
 }
 function formatButtons() {
-  return `<div class="format-controls"><div class="format-group"><button type="button" class="format-style-toggle" data-style-toggle aria-expanded="false" title="${$t("Block style")}">Aa <span aria-hidden="true">⌄</span></button></div><div class="format-group"><button type="button" data-format="bold" title="${$t("Bold (Ctrl+B)")}"><b>B</b></button><button type="button" data-format="italic" title="${$t("Italic (Ctrl+I)")}"><i>I</i></button><button type="button" data-format="strike" title="${$t("Strikethrough (Ctrl+Shift+X)")}"><s>S</s></button><button type="button" data-format="code" title="${$t("Inline code (Ctrl+E)")}"><code>&lt;/&gt;</code></button><button type="button" data-format="link" title="${$t("Link (Ctrl+K)")}">🔗</button><button type="button" data-format="highlight" class="format-highlight" title="${$t("Highlight (Ctrl+Shift+H)")}">🖍</button></div><div class="format-group">${shareMode ? "" : `<button type="button" data-ai class="format-ai" title="${$t("AI: improve, translate, continue (Ctrl+J)")}">${$t("✦ AI")}</button>`}${shareMode && !guestComments() ? "" : `<button type="button" data-comment-selection title="${$t("Comment on the selected text")}">💬</button>`}</div></div><div class="format-style-options" hidden>${BLOCK_KINDS.map(([kind, label]) => `<button type="button" data-block-style="${kind}" title="${esc($t(label))}">${esc($t(label))}</button>`).join("")}</div>`;
+  return `<div class="format-controls"><div class="format-group"><button type="button" class="format-style-toggle" data-style-toggle aria-expanded="false" title="${$t("Block style")}">Aa <span aria-hidden="true">⌄</span></button></div><div class="format-group"><button type="button" data-format="bold" title="${$t("Bold (Ctrl+B)")}"><b>B</b></button><button type="button" data-format="italic" title="${$t("Italic (Ctrl+I)")}"><i>I</i></button><button type="button" data-format="strike" title="${$t("Strikethrough (Ctrl+Shift+X)")}"><s>S</s></button><button type="button" data-format="code" title="${$t("Inline code (Ctrl+E)")}"><code>&lt;/&gt;</code></button><button type="button" data-format="link" title="${$t("Link (Ctrl+K)")}">🔗</button><button type="button" data-format="highlight" class="format-highlight${lastHighlight() ? ` mark-${lastHighlight()}` : ""}" title="${$t("Highlight (Ctrl+Shift+H)")}">🖍</button><button type="button" class="format-color-toggle" data-color-toggle aria-expanded="false" title="${$t("Highlight colour")}"><span aria-hidden="true">⌄</span></button></div><div class="format-group">${shareMode ? "" : `<button type="button" data-ai class="format-ai" title="${$t("AI: improve, translate, continue (Ctrl+J)")}">${$t("✦ AI")}</button>`}${shareMode && !guestComments() ? "" : `<button type="button" data-comment-selection title="${$t("Comment on the selected text")}">💬</button>`}</div></div><div class="format-style-options" hidden>${BLOCK_KINDS.map(([kind, label]) => `<button type="button" data-block-style="${kind}" title="${esc($t(label))}">${esc($t(label))}</button>`).join("")}</div><div class="format-color-options" hidden>${[["", msg("Default")], ...HIGHLIGHT_COLORS].map(([color, label]) => `<button type="button" data-highlight="${color}" title="${esc($t(label))}"><mark${color ? ` class="mark-${color}"` : ""}>A</mark></button>`).join("")}<button type="button" data-highlight="none" title="${$t("No highlight")}">×</button></div>`;
 }
 /** What a format bar button (or its shortcut) does to the selection in `ta`. */
-function formatAction(ta, { format, ai, commentSelection, blockStyle }) {
+function formatAction(ta, { format, ai, commentSelection, blockStyle, highlight }) {
   if (ai !== undefined) return openWritingAssist(ta);
   if (commentSelection !== undefined)
     return comments.start(
       ta.closest("[data-block]")?.dataset.block,
       ta.value.slice(ta.selectionStart, ta.selectionEnd),
     );
-  if (blockStyle) {
+  if (highlight !== undefined) {
+    const color = highlight === "none" ? null : highlight;
+    if (color !== null) localStorage.setItem(HIGHLIGHT_KEY, color);
+    replaceRange(
+      ta,
+      toggleHighlight(ta.value, ta.selectionStart, ta.selectionEnd, color),
+    );
+    // Drawn again: its highlight button shows the colour used last.
+    $(".format-bar", ta.closest(".block"))?.remove();
+  } else if (blockStyle) {
     const text = turnInto(ta.value, blockStyle);
     const shift = text.length - ta.value.length;
     if (text !== ta.value)
@@ -5704,43 +5854,50 @@ function closeLinkPicker() {
   linkPicker?.list.remove();
   linkPicker = null;
 }
+/**
+ * Opens a block for editing at once, so that nothing typed meanwhile is lost,
+ * and tells the server, which lets one person edit a block at a time. Someone
+ * who opened it a moment earlier keeps it: see `claimBlock`.
+ */
+// Where ↑/↓ across blocks keep the cursor, from the left of the window, until
+// another key or a click moves it.
+let cursorColumn = null;
+document.addEventListener("pointerdown", () => (cursorColumn = null), true);
 async function editBlock(id, caret = null) {
-  const selector = `#blocks [data-block="${CSS.escape(id)}"]`;
-  const el = $(selector);
+  const el = $(`#blocks [data-block="${CSS.escape(id)}"]`);
   if (!editable() || !el || $("textarea", el) || blockLocked(id)) return;
-  const client = live;
-  const request = { client, id };
-  if (blockEditRequest?.client === client && blockEditRequest.id === id) return;
-  blockEditRequest = request;
+  const before = note.blocks.find((b) => b.id === id)?.markdown;
+  const ta = openBlockEditor(id, caret);
+  if (live) claimBlock(live, id, ta, before);
+  return ta;
+}
+async function claimBlock(client, id, ta, before) {
   try {
-    if (client) {
-      let granted;
-      try {
-        granted = await client.claimBlock(id);
-      } catch (err) {
-        // Disconnected personal editors can still save locally and sync later.
-        if (shareMode || (err.status !== 0 && !(err instanceof TypeError)))
-          throw err;
-        granted = true;
-      }
-      if (blockEditRequest !== request || client !== live || !editable()) {
-        if (!blockEditRequest && client === live) client.sync().catch(() => {});
-        return;
-      }
-      if (!granted) {
-        if (!blockLocked(id))
-          toast($t("{value} is already editing this block.", { value: $t("Someone") }));
-        return;
-      }
-    }
-    const block = $(selector);
-    if (block && !$("textarea", block)) return openBlockEditor(id, caret);
-    client?.sync().catch(() => {});
+    await client.claimBlock(id, () => ta.isConnected);
   } catch (err) {
-    if (blockEditRequest === request && client === live) error(err);
-  } finally {
-    if (blockEditRequest === request) blockEditRequest = null;
+    // 409: what was typed at once is in a block someone else has open. Other
+    // failures (offline) keep the text here to send later, as for any change.
+    if (err.status !== 409 || client !== live) return;
+    if (ta.isConnected) {
+      ta.blur();
+      if (ta.isConnected) ta.onblur?.();
+    }
+    undoRefused(id, before);
+    toast($t("{value} is already editing this block.", { value: $t("Someone") }));
+    client.sync().catch(() => {});
   }
+}
+/** Takes back what was typed in a block someone else has open: it says `markdown`. */
+function undoRefused(id, markdown) {
+  const i = note.blocks.findIndex((b) => b.id === id);
+  if (i < 0 || markdown === undefined || note.blocks[i].markdown === markdown)
+    return;
+  note.blocks[i].markdown = markdown;
+  markDirty();
+  const body = $(`#blocks [data-block="${CSS.escape(id)}"] > .block-body`);
+  note.rendered[i] = renderedCache.get(markdown) ?? pendingHTML(markdown);
+  if (body) body.innerHTML = note.rendered[i] || emptyBlockHTML();
+  showRendered(id, markdown);
 }
 function openBlockEditor(id, caret) {
   revealBlock(id);
@@ -5750,16 +5907,17 @@ function openBlockEditor(id, caret) {
   const index = () => note.blocks.findIndex((b) => b.id === id);
   body.innerHTML = `<textarea aria-label="Markdown for block ${index() + 1} of ${note.blocks.length}" aria-describedby="editor-help" spellcheck="true"></textarea>`;
   const ta = $("textarea", body);
+  ta.rows = 1;
+  ta.value = b.markdown;
   attachPreview(ta, esc);
   clearBlockSelection();
   lastEditedBlock = id;
   ta.dataset.liveKey = "block:" + id;
-  ta.value = b.markdown;
-  const initial = ta.value;
-  ta.rows = 1;
+  ta.style.height = "auto";
   ta.style.height = ta.scrollHeight + "px";
   ta.focus();
-  const at = caret ?? ta.value.length;
+  const at =
+    typeof caret === "function" ? caret(ta) : (caret ?? ta.value.length);
   ta.setSelectionRange(at, at);
   let closed = false,
     composition = null;
@@ -5825,6 +5983,7 @@ function openBlockEditor(id, caret) {
       note.rendered.splice(at, 0, renderedCache.get(after) ?? "");
       markDirty();
       insertBlockElements(at, [fresh]);
+      live?.boundary();
       editBlock(fresh.id, prefix.length);
       if (rest) announce($t("Block split"));
     });
@@ -5939,28 +6098,69 @@ function openBlockEditor(id, caret) {
     $(`[data-block="${CSS.escape(next.id)}"]`)?.remove();
     ta.setSelectionRange(join, join);
     ta.oninput();
+    live?.boundary();
     announce($t("Merged with the next block"));
   }
-  function moveTo(offset, toEnd) {
+  function moveTo(offset, caret) {
     // Blocks hidden in a folded block are skipped.
     let at = index() + offset;
     while (note.blocks[at] && foldHidden.has(note.blocks[at].id)) at += offset;
     const target = note.blocks[at];
     if (!target || blockLocked(target.id)) return false;
-    closing = close(() => editBlock(target.id, toEnd ? null : 0));
+    closing = close(() => editBlock(target.id, caret));
     return true;
   }
-  ta.oninput = () => {
+  ta.oninput = (e) => {
+    // `[] ` (or `[ ] `, `- [] `) starting a block makes it a task.
+    const box =
+      e?.inputType === "insertText" &&
+      e.data === " " &&
+      !composition &&
+      ta.value
+        .slice(0, ta.selectionStart)
+        .match(/^( *)(?:[-*+] )?\[([ xX]?)\] $/);
+    if (box) {
+      const text = `${box[1]}- [${box[2] || " "}] `;
+      if (!ta.value.startsWith(text))
+        return replaceRange(ta, {
+          from: 0,
+          to: ta.selectionStart,
+          text,
+          selStart: text.length,
+          selEnd: text.length,
+        });
+    }
     ta.style.height = "auto";
     ta.style.height = ta.scrollHeight + "px";
     const level = indentLevel(ta.value);
     for (let n = 1; n <= 6; n++)
       el.classList.toggle(`indent-${n}`, n === level);
     if (composition) return;
+    if (e) undoStep(e);
     b.markdown = ta.value;
     markDirty();
     updateLinkPicker(ta).catch(() => closeLinkPicker());
   };
+  // What one undo takes back: a run of typing (a new one starts after a pause,
+  // or at a word once it is long), a run of deleting, or one other change.
+  let run = "",
+    typed = 0;
+  function undoStep(e) {
+    const letter = e.inputType === "insertText" && e.data?.length === 1;
+    const kind = letter
+      ? "type"
+      : /^deleteContent(Back|For)ward$/.test(e.inputType)
+        ? "delete"
+        : "";
+    const wordStarts =
+      letter && /\s/.test(ta.value[ta.selectionStart - 2] || "") && e.data !== " ";
+    if (!kind || kind !== run || (typed >= 20 && wordStarts)) {
+      live?.boundary();
+      typed = 0;
+    }
+    run = kind;
+    typed++;
+  }
   for (const event of ["select", "keyup", "mouseup"])
     ta.addEventListener(event, () => updateFormatBar(ta));
   ta.addEventListener("compositionstart", () => {
@@ -5994,6 +6194,7 @@ function openBlockEditor(id, caret) {
   ta.onkeydown = (e) => {
     // Input methods use Enter, arrows and Backspace while composing.
     if (e.isComposing || e.keyCode === 229 || composition) return;
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") cursorColumn = null;
     if (linkPicker?.ta === ta) {
       const count = linkPicker.items.length;
       if ((e.key === "ArrowDown" || e.key === "ArrowUp") && count) {
@@ -6112,31 +6313,40 @@ function openBlockEditor(id, caret) {
       e.preventDefault();
       mergeNext();
     } else if (
-      e.key === "ArrowUp" &&
+      (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+      collapsed &&
+      !modifier &&
+      !e.shiftKey
+    ) {
+      // From the first or last line as shown, on to the next block, staying in
+      // the same column.
+      const up = e.key === "ArrowUp";
+      const place = cursorPlace(ta);
+      cursorColumn ??= place?.x ?? null;
+      const x = cursorColumn;
+      if (
+        (!place || (up ? place.first : place.last)) &&
+        moveTo(up ? -1 : 1, (next) =>
+          x === null ? (up ? next.value.length : 0) : offsetAt(next, x, up),
+        )
+      )
+        e.preventDefault();
+    } else if (
       collapsed &&
       !modifier &&
       !e.shiftKey &&
-      !ta.value.slice(0, start).includes("\n")
+      ((e.key === "ArrowLeft" && start === 0) ||
+        (e.key === "ArrowRight" && start === ta.value.length))
     ) {
-      if (moveTo(-1, true)) e.preventDefault();
-    } else if (
-      e.key === "ArrowDown" &&
-      collapsed &&
-      !modifier &&
-      !e.shiftKey &&
-      !ta.value.slice(end).includes("\n")
-    ) {
-      if (moveTo(1, false)) e.preventDefault();
-    } else if (
-      (e.ctrlKey || e.metaKey) &&
-      e.key.toLowerCase() === "z" &&
-      !e.shiftKey &&
-      ta.value === initial
-    ) {
-      // Nothing to undo inside this field: undo the last note change instead.
+      if (e.key === "ArrowLeft" ? moveTo(-1, null) : moveTo(1, 0))
+        e.preventDefault();
+    } else if (live && (shortcut === "z" || shortcut === "y")) {
+      // The note's history, not the field's own: it also has what happened
+      // outside this field, and browsers split theirs at every letter when the
+      // page changes while typing (the live preview does).
       e.preventDefault();
-      ta.blur();
-      closing.then(() => undoRedo(false)).catch(error);
+      e.stopPropagation();
+      undoRedo(shortcut === "y" || e.shiftKey).catch(error);
     } else if (e.key === "Escape") {
       e.preventDefault();
       ta.blur();
@@ -6152,6 +6362,12 @@ function openBlockEditor(id, caret) {
       closing.then(() => blockMenu(id, selectedText)).catch(error);
     }
   };
+  // Undo from the browser's menu or a phone's keyboard.
+  ta.addEventListener("beforeinput", (e) => {
+    if (!live || !/^history(Undo|Redo)$/.test(e.inputType)) return;
+    e.preventDefault();
+    undoRedo(e.inputType === "historyRedo").catch(error);
+  });
   ta.addEventListener("beforeinput", (e) => {
     if (
       e.inputType !== "insertText" || e.data !== "/" ||
@@ -6177,7 +6393,7 @@ function openBlockEditor(id, caret) {
     if (files.length) {
       e.preventDefault();
       ta.blur();
-      uploadAttachments(files).catch(error);
+      uploadAttachments(files, id).catch(error);
       return;
     }
     const html = e.clipboardData.getData("text/html");
@@ -6239,21 +6455,31 @@ function openBlockEditor(id, caret) {
     const lines = splitMarkdown(merged).filter(
       (line, n) => !fromHTML || n === 0 || line.trim(),
     );
+    // The cursor goes after the pasted text, in the block it ends in.
+    const tail = ta.value.length - ta.selectionEnd;
     ta.value = lines.shift();
-    const i = index();
-    const extra = lines.map(newBlock);
-    note.blocks.splice(i + 1, 0, ...extra);
-    note.rendered.splice(i + 1, 0, ...extra.map(() => ""));
-    closing = close()
-      .then(async () => {
-        for (const item of extra)
-          note.rendered[note.blocks.indexOf(item)] = await renderMarkdown(
-            item.markdown,
-          );
-        renderBlocks();
-        announce($t("Pasted {value} blocks", { value: extra.length + 1 }));
-      })
-      .catch(error);
+    const extra = lines.map((line) => newBlock(line));
+    const last = extra.at(-1) || b;
+    closing = close((i) => {
+      note.blocks.splice(i + 1, 0, ...extra);
+      note.rendered.splice(
+        i + 1,
+        0,
+        ...extra.map((x) => renderedCache.get(x.markdown) ?? pendingHTML(x.markdown)),
+      );
+      markDirty();
+      insertBlockElements(i + 1, extra);
+      editBlock(last.id, Math.max(0, last.markdown.length - tail));
+      announce($t("Pasted {value} blocks", { value: extra.length + 1 }));
+    }).catch(error);
+    // One at a time: a long paste is not a burst of requests.
+    (async () => {
+      for (const item of extra) {
+        await renderMarkdown(item.markdown).catch(() => {});
+        if (item !== last && note?.blocks.includes(item))
+          showRendered(item.id, item.markdown);
+      }
+    })();
   };
   return ta;
 }
@@ -6275,8 +6501,8 @@ async function appendToBlock(existingId, text) {
     note.rendered.push("");
   }
   b.markdown = `${b.markdown.trimEnd()} ${text} `.trimStart();
-  note.rendered[note.blocks.indexOf(b)] = await renderMarkdown(b.markdown);
   markDirty();
+  note.rendered[note.blocks.indexOf(b)] = await renderMarkdown(b.markdown);
   renderBlocks();
   await editBlock(b.id);
   return b;
@@ -6782,7 +7008,7 @@ function blockMenu(existingId, capturedSelection = "", inline = null) {
         },
       });
     }
-    if (command[1] === null) return attachmentDialog();
+    if (command[1] === null) return attachmentDialog(existingId);
     if (command[1] === "@database") return databaseEmbedDialog(existingId);
     if (command[1] === "@assign") return assignDialog(existingId);
     if (command[1] === "@record") return recordDialog(existingId);
@@ -6899,34 +7125,77 @@ function mediaMarkdown(text) {
   ).replace(/[\\[\]!*_`<>]/g, "_");
   return `![${name}](${url.replace(/[()\s]/g, encodeURIComponent)})`;
 }
+/**
+ * Shows a file in block `afterId` if that is empty, else in a new block below it
+ * (without one, at the end). Returns the ID of the block that shows it.
+ */
 async function insertAttachment(file, targetId, afterId = null) {
-  if (note?.id !== targetId) return;
+  if (note?.id !== targetId) return null;
   noteFiles.set(file.id, {
     ...file,
     created_at: Math.floor(Date.now() / 1000),
   });
-  await insertBlockAfter(attachmentMarkdown(file), afterId);
+  return insertBlockAfter(attachmentMarkdown(file), afterId, { fill: true });
 }
-/** Adds a block after block `afterId` (or at the end) and saves. */
-async function insertBlockAfter(markdown, afterId = null) {
+/**
+ * Adds a block after block `afterId` (or at the end), nested as deep as it, and
+ * saves. With `fill`, an empty block `afterId` gets the Markdown instead.
+ * Returns the ID of the block with the Markdown.
+ */
+async function insertBlockAfter(markdown, afterId = null, { fill = false } = {}) {
+  const current = note;
+  const beside = current.blocks.find((b) => b.id === afterId);
+  if (beside) markdown = reindent(markdown, 0, indentLevel(beside.markdown));
   const rendered = await renderMarkdown(markdown);
+  if (note !== current || !editable()) return null;
   live?.boundary();
   const index = note.blocks.findIndex((b) => b.id === afterId);
-  const at = index < 0 ? note.blocks.length : index + 1;
-  note.blocks.splice(at, 0, newBlock(markdown));
-  note.rendered.splice(at, 0, rendered);
-  markDirty();
-  renderBlocks();
+  const existing = note.blocks[index];
+  const el =
+    existing && $(`#blocks [data-block="${CSS.escape(existing.id)}"]`);
+  let block;
+  if (
+    fill &&
+    existing &&
+    !existing.markdown.trim() &&
+    !lockedBy(existing.id) &&
+    !(el && $("textarea", el)) // being typed in again
+  ) {
+    block = existing;
+    block.markdown = markdown;
+    note.rendered[index] = rendered;
+    markDirty();
+    if (mode === "document" && el) {
+      removeBlockElement(block.id);
+      insertBlockElements(index, [block]);
+    } else renderBlocks();
+  } else {
+    // Below a folded block, that is after what it hides.
+    const at = !existing
+      ? note.blocks.length
+      : folded.has(existing.id)
+        ? subtreeEnd(note.blocks, index, indentLevel)
+        : index + 1;
+    block = newBlock(markdown);
+    note.blocks.splice(at, 0, block);
+    note.rendered.splice(at, 0, rendered);
+    markDirty();
+    insertBlockElements(at, [block]);
+  }
   await queueSave();
+  return block.id;
 }
 async function uploadAttachments(files, afterId = null) {
   if (!editable()) return;
   await flush();
   const targetId = note.id;
-  // After a block, the last file goes in first so they keep their order.
-  for (const file of afterId ? [...files].reverse() : files) {
+  // Each file goes below the one before it, so they keep their order.
+  let after = afterId;
+  for (const file of files) {
     toast($t("Uploading {name}…", { name: file.name }));
-    await insertAttachment(await uploadFile(file, targetId), targetId, afterId);
+    after =
+      (await insertAttachment(await uploadFile(file, targetId), targetId, after)) ||
+      after;
   }
   toast($t("Files saved. Originals are available for download."));
 }
@@ -6951,7 +7220,8 @@ async function uploadFile(file, targetId) {
   if (!response.ok) throw new Error(result.error ? serverMessage(result.error) : $t("Upload failed"));
   return result;
 }
-async function attachmentDialog() {
+/** The note's files; a chosen one goes in block `afterId` (see `insertAttachment`). */
+async function attachmentDialog(afterId = null) {
   await flush();
   const targetId = note.id;
   const result = await api(`notes/${targetId}/attachments`);
@@ -6966,7 +7236,7 @@ async function attachmentDialog() {
   const upload = async (files) => {
     if (!files.length) return;
     modal.close();
-    await uploadAttachments(files);
+    await uploadAttachments(files, afterId);
   };
   action($("#attachment-upload"), "change", (e) => upload([...e.target.files]));
   const drop = $("#file-drop");
@@ -6988,6 +7258,7 @@ async function attachmentDialog() {
       await insertAttachment(
         result.attachments[Number(button.dataset.insertFile)],
         targetId,
+        afterId,
       );
     }),
   );
@@ -7409,28 +7680,71 @@ async function history() {
 /** Undo or redo this client's last change to the open note. */
 async function undoRedo(redo) {
   if (!note || !editable() || !live) return;
-  await closing;
+  // The block being edited, if any, goes on being edited.
+  const open = $('#blocks textarea[data-live-key^="block:"]');
+  if (open?.dataset.composing) return;
+  if (!open) await closing;
+  const editing = open?.closest("[data-block]")?.dataset.block;
+  const old = note.blocks.map((b) => ({ id: b.id, markdown: b.markdown }));
   if (!(redo ? live.redo() : live.undo())) {
     announce(redo ? $t("Nothing to redo") : $t("Nothing to undo"));
     return;
   }
   const snapshot = live.snapshot(),
-    previous = new Map(note.blocks.map((b) => [b.id, b]));
+    previous = new Map(note.blocks.map((b) => [b.id, b])),
+    was = new Map(old.map((b) => [b.id, b.markdown]));
+  const changed = snapshot.blocks.filter((b) => was.get(b.id) !== b.markdown);
+  const sameBlocks =
+    old.length === snapshot.blocks.length &&
+    old.every((b, i) => b.id === snapshot.blocks[i].id);
+  const said = redo ? $t("Redone") : $t("Undone");
+  if (
+    open &&
+    sameBlocks &&
+    changed.length === 1 &&
+    changed[0].id === editing &&
+    snapshot.title === note.title
+  ) {
+    const text = changed[0].markdown;
+    const at = changeEnd(open.value, text);
+    open.value = text;
+    open.setSelectionRange(at, at);
+    open.oninput();
+    return announce(said);
+  }
+  // The blocks are drawn again: the field must not write its old text back.
+  if (open) open.onblur = open.oninput = null;
   note.title = snapshot.title;
   for (const key of ["icon", "favorite", "trashed", "cover", "tags"])
     note[key] = snapshot[key];
   note.blocks = snapshot.blocks.map((b, i) =>
     Object.assign(previous.get(b.id) || newBlock("", i), b),
   );
-  note.rendered = await Promise.all(
-    note.blocks.map((b) =>
-      renderMarkdown(b.markdown).catch(() => esc(b.markdown)),
-    ),
+  note.rendered = note.blocks.map(
+    (b) => renderedCache.get(b.markdown) ?? pendingHTML(b.markdown),
   );
   dirty = true;
   if ($("#note-title")) $("#note-title").value = note.title;
   renderBlocks();
-  announce(redo ? $t("Redone") : $t("Undone"));
+  for (const b of note.blocks)
+    if (b.markdown.trim() && !renderedCache.has(b.markdown))
+      showRendered(b.id, b.markdown);
+  announce(said);
+  if (!open) return;
+  // On in the block that changed, or beside one that was taken away.
+  const gone = old.findIndex((b) => !note.blocks.some((x) => x.id === b.id));
+  const target =
+    changed.find((b) => b.id === editing) ||
+    changed[0] ||
+    note.blocks.find((b) => b.id === editing) ||
+    note.blocks[Math.max(0, gone - 1)];
+  if (target)
+    await editBlock(
+      target.id,
+      was.has(target.id)
+        ? changeEnd(was.get(target.id), target.markdown)
+        : target.markdown.length,
+    );
 }
 /**
  * A month for a calendar: weekday names (weeks start on Monday) and day
@@ -10992,8 +11306,8 @@ async function setEmbedView(slot, view, column = null) {
   if (updated === b.markdown) return;
   live?.boundary();
   b.markdown = updated;
-  note.rendered[i] = await renderMarkdown(b.markdown);
   markDirty();
+  note.rendered[i] = await renderMarkdown(b.markdown);
   await queueSave();
 }
 /** Fills database slots in the open note and keeps them current. */
@@ -11304,8 +11618,8 @@ function databaseEmbedDialog(existingId) {
         note.blocks.splice(at, 0, b);
         note.rendered.splice(at, 0, "");
       }
-      note.rendered[note.blocks.indexOf(b)] = await renderMarkdown(b.markdown);
       markDirty();
+      note.rendered[note.blocks.indexOf(b)] = await renderMarkdown(b.markdown);
       renderBlocks();
       await queueSave();
     },

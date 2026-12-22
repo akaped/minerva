@@ -10,6 +10,30 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+### Added
+
+- Highlights in colours: yellow, orange, pink, purple, blue and green, from the arrow beside the highlight button when text is selected, or written `=={green}text==`. Ctrl+Shift+H uses the colour chosen last. They show on shared and published pages and in exports too.
+- Typing `[] ` at the start of a block makes it a task.
+
+### Changed
+
+- Blocks open for editing at once instead of waiting for the server, so moving between blocks is immediate on any connection. If someone else opened the block a moment earlier, it closes again and says so.
+- Text stays where it is when a block opens for editing: it no longer shifts sideways or down, also in nested blocks, lists, tasks and quotes.
+- A block dragged by its handle follows the pointer, and the page scrolls when you reach the top or bottom of the view, so a block can be moved anywhere in a long note in one go. Escape puts it back.
+
+### Fixed
+
+- A pasted image, or a file added with `/file`, goes in the block you are in if it is empty, or else right below it, instead of at the end of the note.
+- Text typed right after Enter, an arrow key or a click on a block was lost until the server answered.
+- On a slow connection, the last words typed could wait up to five seconds to be saved.
+- Ctrl+Z while editing a block undoes a run of typing, not one letter at a time, keeps the block open, and goes on to earlier changes elsewhere in the note. Before, undoing past the start of a block could bring undone text back.
+- Ticking a task could be undone by a save finishing at the same moment.
+- ↑ and ↓ keep the cursor's column from block to block, and move through all the lines of a long paragraph before leaving it. ← and → at the ends of a block go on to the next one.
+- A block's handle, fold arrow and task box line up with its first line, for headings, quotes, callouts, code and tables too.
+- Highlights around other formatting, such as `==some **bold** words==`, are shown as highlights.
+- After pasting several lines, the cursor is after the pasted text, ready to go on typing.
+- Ctrl+Z right after Delete joined a block with the next one undoes it.
+
 ## [0.9.5] - 2026-12-22
 
 ### Added

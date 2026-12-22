@@ -105,7 +105,7 @@ The [Superhuman Learning plugin](../plugins/server/superhuman-learning/README.md
   - Presentation mode (⋯ → Present, Ctrl+Alt+P): the note as full-screen slides, split at divider blocks (`---`) or, without them, at its top-level headings.
   - Word count and reading time.
 - Rich blocks:
-  - Callouts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), `==highlights==`, and math (`$…$`, `$$…$$`) rendered to MathML on the server.
+  - Callouts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), `==highlights==` (in a colour with `=={green}text==`; also yellow, orange, pink, purple, blue), and math (`$…$`, `$$…$$`) rendered to MathML on the server.
   - Mermaid diagrams, rendered in the app and shown as source on published pages.
 - Note covers (gradients, uploaded images, or HTTPS images) and an icon picker.
 - Journals and templates:

@@ -33,6 +33,7 @@ export function blockLabel(markdown, max = 60) {
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, "")
     .replace(/^\s*(?:#{1,6}|>(?:\s*\[![A-Z]+\])?)\s*/gm, "")
+    .replace(/==\{(?:yellow|orange|pink|purple|blue|green)\}/g, "")
     .replace(/[*_`~=]/g, "")
     .replace(/\s+/g, " ")
     .trim();

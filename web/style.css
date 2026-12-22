@@ -896,6 +896,10 @@ p {
   margin-bottom: 27px;
 }
 .block {
+  /* From the block's top to the middle of its first line, where its handle,
+     fold arrow and task box are. */
+  --line: calc(0.9 * (18px - var(--text-shrink)));
+  --line-center: calc(5px + var(--line));
   position: relative;
   padding: 3px 0;
   min-height: 30px;
@@ -925,6 +929,62 @@ p {
 .block h3 {
   font-size: calc(22px - var(--text-shrink));
   margin: 10px 0;
+}
+.block h4,
+.block h5,
+.block h6 {
+  font-size: inherit;
+  font-weight: 600;
+  margin: 0 0 5px;
+}
+.block:has(
+    > .block-body > h1:first-child,
+    > .block-body > [class^="md-indent"]:first-child > h1:first-child,
+    > .block-body.lp-h1
+  ) {
+  --line-center: calc(20px + 0.9 * (32px - var(--text-shrink)));
+}
+.block:has(
+    > .block-body > h2:first-child,
+    > .block-body > [class^="md-indent"]:first-child > h2:first-child,
+    > .block-body.lp-h2
+  ) {
+  --line-center: calc(21px + 0.9 * (26px - var(--text-shrink)));
+}
+.block:has(
+    > .block-body > h3:first-child,
+    > .block-body > [class^="md-indent"]:first-child > h3:first-child,
+    > .block-body.lp-h3
+  ) {
+  --line-center: calc(15px + 0.9 * (22px - var(--text-shrink)));
+}
+.block:has(> .block-body > blockquote:first-child, > .block-body > .lp-quote) {
+  --line-center: calc(27px + var(--line));
+}
+.block:has(
+    > .block-body > blockquote[class^="markdown-alert-"]:first-child,
+    > .block-body > .lp-callout
+  ) {
+  --line-center: calc(19px + 0.85 * var(--line));
+}
+.block.block:has(> .block-body > .lp-callout) {
+  --line-center: calc(19px + var(--line));
+}
+.block:has(> .block-body > pre:first-child) {
+  --line-center: calc(36px + var(--line));
+}
+.block:has(> .block-body > hr:first-child) {
+  --line-center: 25px;
+}
+.block:has(> .block-body > table:first-child) {
+  --line-center: calc(14px + var(--line));
+}
+/* An empty line is as tall as one with text, so typing in it moves nothing. */
+.block-empty,
+.block-placeholder {
+  display: block;
+  min-height: calc(2 * var(--line));
+  margin-bottom: 5px;
 }
 .block blockquote,
 .block .lp-quote,
@@ -987,19 +1047,37 @@ p {
   border-radius: 0;
   outline: 0;
   background: transparent;
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 35%, transparent);
+  box-shadow: none;
   resize: none;
   min-height: 0;
   overflow: hidden;
   font: inherit;
   color: inherit;
-  padding: 2px 7px;
+  padding: 0;
 }
 /* Live preview: the field's text is transparent above a layer that shows the
    same characters with Markdown markers dimmed. Both wrap and space text the
    same way; styles never change letter widths. */
 .live-preview-wrap {
   position: relative;
+  /* As below a rendered paragraph; list items have none. */
+  margin-bottom: 5px;
+}
+.live-preview-wrap.lp-list {
+  margin-bottom: 0;
+}
+/* The faint line, left of the text so that the text does not move for it. */
+.block-body:has(> .live-preview-wrap:focus-within)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.block-body:has(> .lp-quote, > .lp-callout)::before {
+  content: none !important;
 }
 .live-preview-wrap > textarea {
   display: block;
@@ -1008,7 +1086,7 @@ p {
   position: absolute;
   /* The wrap's padding, when it is framed as a quote or callout. */
   inset: var(--lp-inset, 0);
-  padding: 2px 7px;
+  padding: 0;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: normal;
@@ -1077,13 +1155,13 @@ p {
   font-weight: 600;
 }
 .block-body.lp-h1 > .live-preview-wrap {
-  margin: 15px 0 6px;
+  margin: 15px 0 10px;
 }
 .block-body.lp-h2 > .live-preview-wrap {
-  margin: 16px 0 6px;
+  margin: 16px 0 10px;
 }
 .block-body.lp-h3 > .live-preview-wrap {
-  margin: 10px 0 6px;
+  margin: 10px 0;
 }
 /* Whole blocks selected together, and what can be done with them. */
 .block.block-selected {
@@ -1135,7 +1213,9 @@ p {
 .block-controls {
   position: absolute;
   right: 100%;
-  top: 5px;
+  top: calc(var(--line-center) - 15px);
+  height: 30px;
+  align-items: center;
   display: flex;
   padding-right: 4px;
   opacity: 0;
@@ -1173,10 +1253,16 @@ body.dragging-block * {
   user-select: none;
 }
 .block.dragging {
-  opacity: 0.4;
+  z-index: 4;
+  opacity: 0.6;
+  background: var(--surface);
+  box-shadow: 0 6px 22px #27355230;
+  will-change: transform;
 }
 .block-drop-line {
   position: absolute;
+  z-index: 5;
+  top: 0;
   left: 0;
   right: 0;
   height: 2px;
@@ -1782,7 +1868,9 @@ input[type="checkbox"] {
 }
 .task-toggle {
   float: left;
-  margin: 3px 6px 0 0;
+  height: 26px;
+  line-height: 26px;
+  margin: calc(var(--line-center, 19.4px) - 16px) 6px 0 0;
   color: #7581c9;
   font-size: calc(24px - var(--text-shrink));
   padding: 0 3px;
@@ -2773,6 +2861,56 @@ mark {
   background: #fff1a8;
   color: inherit;
 }
+/* Chosen highlight colours, the same in every light and every dark theme (over
+   the themes' own highlight). */
+.mark-yellow {
+  background: #fff1a8 !important;
+  color: #263249 !important;
+}
+.mark-orange {
+  background: #ffd9b0 !important;
+  color: #263249 !important;
+}
+.mark-pink {
+  background: #ffd0e0 !important;
+  color: #263249 !important;
+}
+.mark-purple {
+  background: #e5d6fb !important;
+  color: #263249 !important;
+}
+.mark-blue {
+  background: #cfe3fb !important;
+  color: #263249 !important;
+}
+.mark-green {
+  background: #cdeccb !important;
+  color: #263249 !important;
+}
+[data-theme="dark"] .mark-yellow {
+  background: #6b5a12 !important;
+  color: #f3f5fa !important;
+}
+[data-theme="dark"] .mark-orange {
+  background: #7a4a1c !important;
+  color: #f3f5fa !important;
+}
+[data-theme="dark"] .mark-pink {
+  background: #75304f !important;
+  color: #f3f5fa !important;
+}
+[data-theme="dark"] .mark-purple {
+  background: #523a80 !important;
+  color: #f3f5fa !important;
+}
+[data-theme="dark"] .mark-blue {
+  background: #254f7d !important;
+  color: #f3f5fa !important;
+}
+[data-theme="dark"] .mark-green {
+  background: #2b5f38 !important;
+  color: #f3f5fa !important;
+}
 .tag {
   display: inline-block;
   padding: 0 6px;
@@ -3165,6 +3303,23 @@ button.doc-icon:hover {
   margin-top: 4px;
   padding-top: 4px;
   border-top: 1px solid var(--line);
+}
+.format-color-toggle {
+  min-width: 20px !important;
+}
+.format-color-options:not([hidden]) {
+  display: flex;
+  gap: 3px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.format-color-options mark {
+  display: block;
+  width: 22px;
+  margin: auto;
+  padding: 0;
+  line-height: 22px;
 }
 .format-bar .format-style-options button {
   height: auto;
@@ -8259,7 +8414,7 @@ body.comments-open .note-pane {
 .block-fold {
   position: absolute;
   right: 100%;
-  top: 7px;
+  top: calc(var(--line-center) - 11px);
   width: 18px;
   height: 22px;
   padding: 0;
@@ -8512,17 +8667,17 @@ body.comments-open .note-pane {
   }
 }
 /* A quote or callout is edited inside its frame, its text where the rendered
-   text is (the field and the preview layer already have 2px 7px of padding). */
+   text is. */
 .block .live-preview-wrap.lp-quote {
   margin: 10px 0;
   /* The bottom also holds the rendered paragraph's margin. */
-  padding: 10px 10px 15px;
-  --lp-inset: 10px 10px 15px;
+  padding: 12px 17px 17px;
+  --lp-inset: 12px 17px 17px;
 }
 .block .live-preview-wrap.lp-callout {
   margin: 4px 0;
-  padding: 8px 7px 8px 9px;
-  --lp-inset: 8px 7px 8px 9px;
+  padding: 10px 14px 10px 16px;
+  --lp-inset: 10px 14px 10px 16px;
 }
 /* The callout's own marker line stands in for its rendered title. */
 .block .live-preview-wrap.lp-callout::before {

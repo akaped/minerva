@@ -382,7 +382,8 @@ fn to_html(markdown: &str, links: Links) -> String {
     let mut in_link = 0usize;
     // Joined text, so an address split around `_` or `*` is seen whole.
     let parser = Parser::new_ext(markdown, pulldown_cmark::Options::all());
-    for event in pulldown_cmark::TextMergeStream::new(parser) {
+    let parsed = pulldown_cmark::TextMergeStream::new(parser).collect();
+    for event in wide_highlights(parsed) {
         if skip_alt {
             skip_alt = !matches!(event, Event::End(TagEnd::Image));
             continue;
@@ -575,12 +576,119 @@ pub(crate) fn clozes(text: &str) -> Vec<(usize, usize, u32, &str, Option<&str>)>
     }
     found
 }
+/// The colours a highlight can have besides the theme's own, written
+/// `=={green}text==` (`web/highlights.js` has the same).
+pub(crate) const HIGHLIGHT_COLORS: [&str; 6] =
+    ["yellow", "orange", "pink", "purple", "blue", "green"];
+/// The tag opening a highlight whose text, after `==`, is `marked`, and the text
+/// without its colour.
+fn highlight_open(marked: &str) -> (String, &str) {
+    marked
+        .strip_prefix('{')
+        .and_then(|rest| rest.split_once('}'))
+        .filter(|(color, _)| HIGHLIGHT_COLORS.contains(color))
+        .map_or(("<mark>".into(), marked), |(color, rest)| {
+            (format!("<mark class=\"mark-{color}\">"), rest)
+        })
+}
+/// Highlights around other formatting, as in `==some **bold** words==`: their
+/// markers are in different pieces of text, so they are paired here. Both must
+/// be at the same level (not one inside the bold text) and on the same line;
+/// highlights within one piece of text are left to `highlights`.
+fn wide_highlights(events: Vec<pulldown_cmark::Event<'_>>) -> Vec<pulldown_cmark::Event<'_>> {
+    use pulldown_cmark::{Event, Tag, TagEnd};
+    // Pairs of (event, offset in its text).
+    let mut pairs = vec![];
+    let mut levels: Vec<Option<(usize, usize)>> = vec![None];
+    let mut in_code = false;
+    for (n, event) in events.iter().enumerate() {
+        match event {
+            Event::Start(tag) => {
+                in_code |= matches!(tag, Tag::CodeBlock(_));
+                levels.push(None);
+            }
+            Event::End(tag) => {
+                in_code &= !matches!(tag, TagEnd::CodeBlock);
+                levels.pop();
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some(open) = levels.last_mut() {
+                    *open = None;
+                }
+            }
+            // Cloze deletions are found in whole text.
+            Event::Text(text) if !in_code && !text.contains("{{c") => {
+                let Some(open) = levels.last_mut() else {
+                    continue;
+                };
+                let mut from = 0;
+                if let Some(start) = *open {
+                    let close = text.match_indices("==").map(|(i, _)| i).find(|&i| {
+                        !text[..i].ends_with(char::is_whitespace)
+                            && !text[i + 2..].starts_with(char::is_alphanumeric)
+                    });
+                    if let Some(i) = close {
+                        pairs.push((start, (n, i)));
+                        *open = None;
+                        from = i + 2;
+                    }
+                }
+                if open.is_none() {
+                    while let Some((_, _, after)) = highlight_split(&text[from..]) {
+                        from = text.len() - after.len();
+                    }
+                    *open = text[from..]
+                        .match_indices("==")
+                        .map(|(i, _)| i + from)
+                        .find(|&i| {
+                            !text[..i].ends_with(char::is_alphanumeric)
+                                && !text[i + 2..].starts_with(char::is_whitespace)
+                        })
+                        .map(|i| (n, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    if pairs.is_empty() {
+        return events;
+    }
+    // Where each text is cut, in order: an opening (true) or closing marker.
+    let mut cuts: HashMap<usize, Vec<(usize, bool)>> = HashMap::new();
+    for ((open, at), (close, end)) in pairs {
+        cuts.entry(open).or_default().push((at, true));
+        cuts.entry(close).or_default().push((end, false));
+    }
+    let mut out = Vec::with_capacity(events.len() + 8);
+    for (n, event) in events.into_iter().enumerate() {
+        let (Some(cuts), Event::Text(text)) = (cuts.get_mut(&n), &event) else {
+            out.push(event);
+            continue;
+        };
+        cuts.sort_unstable();
+        let mut rest = 0;
+        for &(at, opening) in cuts.iter() {
+            out.push(Event::Text(text[rest..at].to_string().into()));
+            rest = at + 2;
+            if opening {
+                let (tag, after) = highlight_open(&text[rest..]);
+                rest = text.len() - after.len();
+                out.push(Event::InlineHtml(tag.into()));
+            } else {
+                out.push(Event::InlineHtml("</mark>".into()));
+            }
+        }
+        out.push(Event::Text(text[rest..].to_string().into()));
+    }
+    out
+}
 fn highlights(text: &str, linkify: bool, events: &mut Vec<pulldown_cmark::Event<'_>>) {
     use pulldown_cmark::Event;
     let mut rest = text;
     while let Some((before, marked, after)) = highlight_split(rest) {
         tags_into(before, linkify, events);
-        events.push(Event::InlineHtml("<mark>".into()));
+        let (open, marked) = highlight_open(marked);
+        events.push(Event::InlineHtml(open.into()));
         tags_into(marked, linkify, events);
         events.push(Event::InlineHtml("</mark>".into()));
         rest = after;
@@ -1015,6 +1123,7 @@ fn clean(html: &str) -> String {
                 .add_tag_attributes("audio", &["class", "controls", "preload", "src"])
                 .add_tag_attributes("code", &["class"])
                 .add_tag_attributes("p", &["class"])
+                .add_tag_attributes("mark", &["class"])
                 .add_tag_attributes("blockquote", &["class"])
                 .add_tag_attributes("div", &["class"])
                 .add_tags(MATHML_TAGS);
@@ -1034,6 +1143,8 @@ fn clean(html: &str) -> String {
                             || c.starts_with("language-")
                             || c.starts_with("markdown-alert-")
                             || c.starts_with("md-indent")
+                            || c.strip_prefix("mark-")
+                                .is_some_and(|c| HIGHLIGHT_COLORS.contains(&c))
                             || c.starts_with("math-core-")
                             || matches!(
                                 *c,
@@ -1165,6 +1276,21 @@ mod tests {
         let marked = render("This is ==very important== but == not this == and a==b");
         assert!(marked.contains("<mark>very important</mark>"), "{marked}");
         assert_eq!(marked.matches("<mark>").count(), 1);
+        let colored = render("A =={green}good #idea== and =={mauve}odd== one");
+        assert!(
+            colored.contains("<mark class=\"mark-green\">good <span class=\"tag\""),
+            "{colored}"
+        );
+        assert!(colored.contains("<mark>{mauve}odd</mark>"), "{colored}");
+        // Around other formatting.
+        let wide = render("A =={blue}some **bold** `code` words==, ==*all*== ==x== end");
+        assert!(
+            wide.contains("<mark class=\"mark-blue\">some <strong>bold</strong> <code>code</code> words</mark>, <mark><em>all</em></mark> <mark>x</mark> end"),
+            "{wide}"
+        );
+        for plain in ["a==b **c** d==e", "== a **b** c ==", "==a **b\nc== d**", "==a **b** c"] {
+            assert!(!render(plain).contains("<mark"), "{plain}");
+        }
         let tagged =
             render("Planning #project/alpha and #ideas, not C# or #123 or `#code`\n\n# Heading");
         assert!(

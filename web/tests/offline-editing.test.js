@@ -163,3 +163,20 @@ test("a note made offline syncs only once it is created on the server", async ()
   assert.equal(server.getText("block:b").toString(), "New");
   live.destroy();
 });
+
+test("changes made while a save is under way are sent right after it", async () => {
+  const { server, live } = await provider();
+  const send = live.api;
+  live.api = async (...args) => {
+    await new Promise((r) => setTimeout(r, 300));
+    return send(...args);
+  };
+  const saving = live.sync();
+  // Its timer (180 ms) fires while the save above is still under way.
+  live.commit(addBlock(live, "b", "Typed meanwhile"));
+  await saving;
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(server.getText("block:b").toString(), "Typed meanwhile");
+  assert.equal(live.unsent, false);
+  live.destroy();
+});

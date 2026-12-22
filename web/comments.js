@@ -239,6 +239,7 @@ export function createComments(deps) {
     if (!b) return "A block that was removed";
     const text = b.markdown
       .replace(/^[\s>#*-]*(\[[ xX]\])?\s*/, "")
+      .replace(/==\{(?:yellow|orange|pink|purple|blue|green)\}/g, "")
       .replace(/[*_`~=[\]()]/g, "");
     return text.length > 60 ? text.slice(0, 60) + "…" : text || "Empty block";
   }

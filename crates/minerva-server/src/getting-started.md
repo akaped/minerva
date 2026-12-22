@@ -11,6 +11,7 @@ Minerva notes are written in Markdown, and shown formatted as soon as you leave 
 | --- | --- |
 | `**bold**` and `*italic*` | **bold** and *italic* |
 | `==highlight==` | ==highlight== |
+| `=={green}green highlight==` (also yellow, orange, pink, purple, blue) | =={green}green highlight== |
 | `~~done~~` | ~~done~~ |
 | `` `code` `` | `code` |
 | `[a link](https://example.com)` | [a link](https://example.com) |

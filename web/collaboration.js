@@ -448,9 +448,13 @@ export class Collaboration {
     }
     this.doc.transact(() => writeNote(this.doc, note), "local");
   }
-  /** Ask the server who owns the block before making its text editable. */
-  async claimBlock(id) {
-    while (this.sending) await this.sending;
+  /**
+   * Tells the server this user has block `id` open; whether it is theirs.
+   * `wanted` says whether they still do, once earlier requests are done.
+   */
+  async claimBlock(id, wanted = () => true) {
+    while (this.sending) await this.sending.catch(() => {});
+    if (!wanted()) return false;
     const result = await this.sync({ active_block: id, editing: true });
     return Boolean(result?.can_edit && result.peers.some(
       (peer) => peer.client_id === this.clientId && peer.active_block === id && peer.editing,
@@ -583,8 +587,12 @@ export class Collaboration {
         this.onChange(this.snapshot(), result);
         // Never rewrite a field while an input method is composing text.
         if (key && focused.isConnected && !focused.dataset.composing) {
-          focused.value = this.doc.getText(key).toString();
-          if (selection) {
+          const value = this.doc.getText(key).toString();
+          const changed = focused.value !== value;
+          // Untouched when nobody else changed it: setting even the same
+          // selection would split what one Ctrl+Z undoes, letter by letter.
+          if (changed) focused.value = value;
+          if (changed && selection) {
             const a = Y.createAbsolutePositionFromRelativePosition(
                 selection[0],
                 this.doc,
@@ -600,6 +608,12 @@ export class Collaboration {
           this.pending.length ? $t("Saving…") : $t("Live · all changes saved"),
           this.pending.length > 0,
         );
+        // Changes made meanwhile go next, not at the next poll: their own
+        // timer may have fired while this request was under way.
+        if (this.pending.length) {
+          clearTimeout(this.debounce);
+          this.debounce = setTimeout(() => this.sync().catch(() => {}), 60);
+        }
         return result;
       } catch (e) {
         this.pending.unshift(...updates);

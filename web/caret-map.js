@@ -24,6 +24,7 @@ const HIDDEN = [
   /^\{\{c\d{1,3}::/, // a cloze's opening
   /^::[^}\n]*\}\}/, // a cloze's hint and closing
   /^\}\}/,
+  /^==\{(?:yellow|orange|pink|purple|blue|green)\}/, // a coloured highlight's opening
   /^(\*\*|__|~~|==|\*|_|`)/, // emphasis and code markers
   /^<!--[\s\S]*?-->/,
 ];

@@ -60,6 +60,10 @@ test("rendered text the Markdown does not have", () => {
 test("code and highlights", () => {
   assert.equal(before("Run `cargo test` now", "Run cargo"), "Run `cargo");
   assert.equal(
+    before("Some =={green}marked== text", "Some marked te"),
+    "Some =={green}marked== te",
+  );
+  assert.equal(
     before("Some ==marked== text", "Some marked te"),
     "Some ==marked== te",
   );

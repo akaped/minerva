@@ -11,6 +11,7 @@ Le note di Minerva si scrivono in Markdown, e appaiono formattate appena lasci u
 | --- | --- |
 | `**grassetto**` e `*corsivo*` | **grassetto** e *corsivo* |
 | `==evidenziato==` | ==evidenziato== |
+| `=={green}evidenziato in verde==` (anche yellow, orange, pink, purple, blue) | =={green}evidenziato in verde== |
 | `~~fatto~~` | ~~fatto~~ |
 | `` `codice` `` | `codice` |
 | `[un link](https://example.com)` | [un link](https://example.com) |

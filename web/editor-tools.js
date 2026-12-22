@@ -55,6 +55,17 @@ export function toggleWrap(value, start, end, before, after = before) {
   };
 }
 
+/** Where what changed from `before` to `after` ends in `after`: the cursor after an undo. */
+export function changeEnd(before, after) {
+  const most = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < most && before[start] === after[start]) start++;
+  let tail = 0;
+  while (tail < most - start && before.at(-1 - tail) === after.at(-1 - tail))
+    tail++;
+  return after.length - tail;
+}
+
 /** Turns the selection into a Markdown link and selects the URL placeholder. */
 export function linkSelection(value, start, end) {
   const label = value.slice(start, end).trim() || "link text";
@@ -133,6 +144,7 @@ export function countWords(blocks) {
         .replace(/^```.*$/gm, "")
         .replace(/!\[[^\]]*]\([^)]*\)/g, "")
         .replace(/\[([^\]]*)]\([^)]*\)/g, "$1")
+        .replace(/==\{(?:yellow|orange|pink|purple|blue|green)\}/g, " ")
         .replace(/[#>*_`~=|-]+/g, " "),
     )
     .join(" ");
@@ -166,7 +178,14 @@ function converter() {
   turndown.remove(["script", "style", "meta", "title", "head", "noscript"]);
   turndown.addRule("highlight", {
     filter: "mark",
-    replacement: (content) => (content.trim() ? `==${content}==` : content),
+    replacement: (content, node) => {
+      const color = (node.getAttribute?.("class") || "").match(
+        /\bmark-(yellow|orange|pink|purple|blue|green)\b/,
+      )?.[1];
+      return content.trim()
+        ? `==${color ? `{${color}}` : ""}${content}==`
+        : content;
+    },
   });
   // Google Docs wraps the whole clipboard in <b style="font-weight:normal">
   // and expresses formatting with inline styles on spans.

@@ -11,7 +11,7 @@ const INLINE = [
   [/^(`)([^`\n]+)(`)/, "lp-code"],
   [/^(\*\*|__)(?=\S)(.+?)(?<=\S)(\1)/, "lp-bold"],
   [/^(~~)(?=\S)(.+?)(?<=\S)(~~)/, "lp-strike"],
-  [/^(==)(?=\S)(.+?)(?<=\S)(==)/, "lp-highlight"],
+  [/^(==(?:\{(?:yellow|orange|pink|purple|blue|green)\})?)(?=\S)(.+?)(?<=\S)(==)/, "lp-highlight"],
   [/^(\{\{c\d{1,3}::)(.+?)(\}\})/, "lp-highlight"],
   [/^(\*|_)(?=\S)([^*_\n]+?)(?<=\S)(\1)(?![*_])/, "lp-italic"],
 ];
@@ -43,7 +43,10 @@ function inline(text, esc) {
     if (found && (opens || found[1] === "lp-code")) {
       const [m, cls] = found;
       flush();
-      out += `${mark(m[1], esc)}<span class="${cls}">${esc(m[2])}</span>${mark(m[3], esc)}`;
+      const color = m[1].match(/^==\{(\w+)\}/)?.[1];
+      // Formatting inside formatting shows too; code is shown as written.
+      const body = cls === "lp-code" ? esc(m[2]) : inline(m[2], esc);
+      out += `${mark(m[1], esc)}<span class="${cls}${color ? ` mark-${color}` : ""}">${body}</span>${mark(m[3], esc)}`;
       i += m[0].length;
       continue;
     }
@@ -102,6 +105,87 @@ export function headingLevel(markdown) {
   return m ? m[1].length : 0;
 }
 
+/** How far right of the block's edge the rendered text of a list or task starts. */
+const LIST_TEXT = 23;
+const TASK_TEXT = 25;
+/**
+ * How far to move the field so its text is where the rendered text is: nested
+ * blocks are written with leading spaces, and list markers differ in width.
+ */
+function hang(layer, markdown) {
+  const [all, , marker = ""] = markdown.match(
+    /^( *)([-*+] \[[ xX]\] |[-*+] |\d+[.)] )?/,
+  );
+  if (!all) return 0;
+  const range = document.createRange();
+  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  range.setStart(layer, 0);
+  let left = all.length;
+  for (let node; left > 0 && (node = walker.nextNode()); ) {
+    range.setEnd(node, Math.min(left, node.data.length));
+    left -= node.data.length;
+  }
+  const width = range.getBoundingClientRect().width;
+  const target = !marker ? 0 : marker.includes("[") ? TASK_TEXT : LIST_TEXT;
+  return target - width;
+}
+
+// How to redraw the layer of each field at once, not at the next frame.
+const layers = new WeakMap();
+/** The characters of a field as laid out in its layer: `at(i)` is the box of the one at `i`. */
+function characters(ta) {
+  const shown = layers.get(ta);
+  if (!shown) return null;
+  shown.redraw();
+  const nodes = [];
+  let length = 0;
+  const walker = document.createTreeWalker(shown.layer, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode()); length += node.data.length)
+    nodes.push([node, length]);
+  const range = document.createRange();
+  const at = (i) => {
+    const [node, from] = nodes.findLast(([, start]) => start <= i);
+    range.setStart(node, i - from);
+    range.setEnd(node, i - from + 1);
+    // A character after a line's end has a box on each line: the last is its own.
+    return [...range.getClientRects()].at(-1) || range.getBoundingClientRect();
+  };
+  return { at, end: ta.value.length };
+}
+const sameLine = (a, b) => Math.abs(a.bottom - b.bottom) < Math.max(a.height, b.height) / 2;
+/**
+ * Where the cursor of field `ta` is: its distance from the left of the window,
+ * and whether it is on the first and the last line as shown (long lines wrap).
+ */
+export function cursorPlace(ta) {
+  const text = characters(ta);
+  if (!text) return null;
+  const box = text.at(ta.selectionStart);
+  return {
+    x: box.left,
+    first: sameLine(box, text.at(0)),
+    last: sameLine(box, text.at(text.end)),
+  };
+}
+/** The offset nearest to `x` on the first line of field `ta` as shown, or the last. */
+export function offsetAt(ta, x, last) {
+  const text = characters(ta);
+  if (!text) return last ? ta.value.length : 0;
+  const step = last ? -1 : 1;
+  let best = last ? text.end : 0;
+  const line = text.at(best);
+  let distance = Infinity;
+  for (let i = best; i >= 0 && i <= text.end; i += step) {
+    const box = text.at(i);
+    if (!sameLine(box, line)) break;
+    if (Math.abs(box.left - x) < distance) {
+      distance = Math.abs(box.left - x);
+      best = i;
+    }
+  }
+  return best;
+}
+
 /**
  * Adds the preview under the field `ta`; it follows the field's text until the
  * field leaves the page.
@@ -120,17 +204,14 @@ export function attachPreview(ta, esc) {
   ta.style.caretColor = getComputedStyle(wrap).color;
   let shown = null;
   let frame = "";
+  let start = "";
   const body = wrap.closest(".block-body");
   // The text's size or width changed: the field fits it again.
   const refit = () => {
     ta.style.height = "auto";
     ta.style.height = ta.scrollHeight + "px";
   };
-  const draw = () => {
-    if (!ta.isConnected) {
-      body?.classList.remove("lp-h1", "lp-h2", "lp-h3");
-      return;
-    }
+  const redraw = () => {
     if (ta.value !== shown) {
       shown = ta.value;
       layer.innerHTML = previewHTML(shown, esc);
@@ -155,8 +236,24 @@ export function attachPreview(ta, esc) {
         }`;
         refit();
       }
+      // After the heading and frame, which change the letters' size.
+      const lead = `${level} ${shown.match(/^ *([-*+] (\[[ xX]\] )?|\d+[.)] )?/)[0]}`;
+      if (lead !== start) {
+        start = lead;
+        wrap.style.marginLeft = `${frame ? 0 : hang(layer, shown)}px`;
+        wrap.classList.toggle("lp-list", /\S/.test(lead.slice(2)));
+        refit();
+      }
     }
+  };
+  const draw = () => {
+    if (!ta.isConnected) {
+      body?.classList.remove("lp-h1", "lp-h2", "lp-h3");
+      return;
+    }
+    redraw();
     requestAnimationFrame(draw);
   };
+  layers.set(ta, { layer, redraw });
   draw();
 }

@@ -21,6 +21,12 @@
   --measure: 720px;
   --radius: 8px;
   --mark: #fff1a8;
+  --mark-yellow: #fff1a8;
+  --mark-orange: #ffd9b0;
+  --mark-pink: #ffd0e0;
+  --mark-purple: #e5d6fb;
+  --mark-blue: #cfe3fb;
+  --mark-green: #cdeccb;
   --tag-bg: #eef0fd;
   --tag-ink: #4d59c3;
   --banner-bg: #fff4d6;
@@ -47,6 +53,12 @@
     --page: #151a24;
     --code-bg: #1d2432;
     --mark: #6b5a12;
+    --mark-yellow: #6b5a12;
+    --mark-orange: #7a4a1c;
+    --mark-pink: #75304f;
+    --mark-purple: #523a80;
+    --mark-blue: #254f7d;
+    --mark-green: #2b5f38;
     --tag-bg: #282d4a;
     --tag-ink: #a3adff;
     --banner-bg: #3d3416;
@@ -273,6 +285,24 @@ mark {
   border-radius: 3px;
   background: var(--mark);
   color: inherit;
+}
+.mark-yellow {
+  background: var(--mark-yellow);
+}
+.mark-orange {
+  background: var(--mark-orange);
+}
+.mark-pink {
+  background: var(--mark-pink);
+}
+.mark-purple {
+  background: var(--mark-purple);
+}
+.mark-blue {
+  background: var(--mark-blue);
+}
+.mark-green {
+  background: var(--mark-green);
 }
 .tag {
   display: inline-block;

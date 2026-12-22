@@ -128,6 +128,9 @@ fn unmarked(text: &str) -> String {
         at = end;
     }
     out.push_str(&text[at..]);
+    for color in render::HIGHLIGHT_COLORS {
+        out = out.replace(&format!("=={{{color}}}"), "");
+    }
     out.replace("==", "")
 }
 /// A note's words without Markdown syntax or link targets, a line per block.
