@@ -11,6 +11,8 @@ pub const SCHEME: &str = "minerva";
 pub const LAUNCHER: &str = "app.localhost";
 /// This computer's own server: personal notes and offline copies.
 pub const LOCAL: &str = "local.localhost";
+/// The list of other servers framed in a server page's workspace menu.
+pub const MENU: &str = "menu.localhost";
 
 pub fn connection_host(id: &str) -> String {
     format!("s{id}.localhost")
@@ -56,6 +58,7 @@ mod tests {
         assert_eq!(connection_id(&host), Some("0123abcd"));
         assert_eq!(connection_id(LAUNCHER), None);
         assert_eq!(connection_id(LOCAL), None);
+        assert_eq!(connection_id(MENU), None);
         assert_eq!(connection_id("s.localhost"), None);
         assert_eq!(connection_id("s../x.localhost"), None);
         assert_eq!(

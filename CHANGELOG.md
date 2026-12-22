@@ -10,6 +10,15 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+### Added
+
+- In the desktop app, the workspace menu on a server's page lists this computer and your other servers with their workspaces, so you can switch straight to any of them. The app draws that list itself: a server's page cannot read which other servers you use.
+
+### Changed
+
+- The workspace menu shows the server's address (for example `notes.example.com`) instead of "This server". Long addresses shrink to fit.
+- Text is 2px smaller throughout the web and desktop apps. Phones already had the smaller text and keep it.
+
 ### Fixed
 
 - `docker-compose.yml` now passes the single sign-on settings (`MINERVA_OIDC_…`), `MINERVA_LANGUAGE` and `MINERVA_MCP_OAUTH` to the server; set in `.env`, they had no effect. Both example settings files list every setting.

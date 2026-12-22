@@ -1,7 +1,7 @@
 //! Lets this computer's page (the local server's interface) show the servers
 //! the app knows, with their workspaces, in its workspace menu, and add servers
 //! or offline copies from there. Only that page may call it: a server's page
-//! must never learn which other servers or workspaces you use.
+//! must never learn which other servers or workspaces you use (see `menu.rs`).
 use crate::origin;
 use http::{Method, Request, Response, StatusCode};
 use minerva_client::{Error, Gateway, SyncWorker};
@@ -27,13 +27,13 @@ fn failure(e: Error) -> Response<Vec<u8>> {
     };
     reply(status, json!({ "error": e.to_string() }))
 }
-/// Requests from this computer's page only.
-fn from_local_page(request: &Request<Vec<u8>>) -> bool {
-    let local = origin::origin(origin::LOCAL);
+/// Requests from the pages of `host` only.
+pub fn from_page(request: &Request<Vec<u8>>, host: &str) -> bool {
+    let page = origin::origin(host);
     let header = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
     match header("origin") {
-        Some(o) => o == local,
-        None => header("referer").is_some_and(|r| r.starts_with(&format!("{local}/"))),
+        Some(o) => o == page,
+        None => header("referer").is_some_and(|r| r.starts_with(&format!("{page}/"))),
     }
 }
 
@@ -42,7 +42,7 @@ pub async fn handle(
     worker: Arc<SyncWorker>,
     request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
-    if !from_local_page(&request) {
+    if !from_page(&request, origin::LOCAL) {
         return reply(StatusCode::FORBIDDEN, json!({"error":"Not available here"}));
     }
     let write = request.method() != Method::GET;
@@ -62,7 +62,10 @@ pub async fn handle(
     let text = |key: &str| body[key].as_str().unwrap_or("").to_string();
     let path = request.uri().path().trim_start_matches(PREFIX).to_string();
     match (request.method().clone(), path.as_str()) {
-        (Method::GET, "servers") => reply(StatusCode::OK, json!(servers(&gateway, &worker).await)),
+        (Method::GET, "servers") => reply(
+            StatusCode::OK,
+            json!(servers(&gateway, &worker, None).await),
+        ),
         (Method::POST, "servers") => match gateway
             .add(
                 &text("url"),
@@ -95,11 +98,16 @@ pub async fn handle(
 }
 
 /// Every server with its workspaces, asked in parallel; a server that does not
-/// answer within a few seconds is shown as unreachable.
-async fn servers(gateway: &Arc<Gateway>, worker: &Arc<SyncWorker>) -> Vec<Value> {
+/// answer within a few seconds is shown as unreachable. Leaves out `except`.
+pub async fn servers(
+    gateway: &Arc<Gateway>,
+    worker: &Arc<SyncWorker>,
+    except: Option<&str>,
+) -> Vec<Value> {
     let tasks: Vec<_> = gateway
         .connections()
         .into_iter()
+        .filter(|c| Some(c.id.as_str()) != except)
         .map(|c| {
             let (gateway, worker) = (gateway.clone(), worker.clone());
             tokio::spawn(async move {

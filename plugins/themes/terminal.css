@@ -131,7 +131,7 @@
 }
 
 [data-variant="terminal"] .brand {
-  font-size: 18px;
+  font-size: 16px;
 }
 
 [data-variant="terminal"] .page-heading h1,
@@ -300,7 +300,7 @@
   flex-wrap: wrap;
   min-width: 0;
   gap: 4px 8px;
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
@@ -364,7 +364,7 @@
 }
 
 [data-variant="terminal"] .folder-card small {
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -387,12 +387,12 @@
 }
 
 [data-variant="terminal"] .page-heading h1 {
-  font-size: 24px;
+  font-size: 22px;
   letter-spacing: -0.02em;
 }
 
 [data-variant="terminal"] .welcome-copy h2 {
-  font-size: 17px;
+  font-size: 15px;
 }
 
 [data-variant="terminal"] .section-title {

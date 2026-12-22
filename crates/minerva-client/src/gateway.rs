@@ -39,6 +39,7 @@ pub struct Gateway {
     tokens: Mutex<HashMap<String, Option<String>>>,
     verified: Mutex<HashSet<String>>,
     browser: Option<Browser>,
+    menu: Option<String>,
 }
 impl Gateway {
     pub fn new(
@@ -53,11 +54,18 @@ impl Gateway {
             tokens: Mutex::new(HashMap::new()),
             verified: Mutex::new(HashSet::new()),
             browser: None,
+            menu: None,
         }
     }
     /// How to open the system browser, for single sign-on.
     pub fn with_browser(mut self, open: impl Fn(&str) + Send + Sync + 'static) -> Self {
         self.browser = Some(Box::new(open));
+        self
+    }
+    /// The origin of the app's own list of servers, which server pages may show
+    /// in a frame but not read.
+    pub fn with_menu(mut self, origin: &str) -> Self {
+        self.menu = Some(origin.into());
         self
     }
     pub fn connections(&self) -> Vec<Connection> {
@@ -295,7 +303,7 @@ impl Gateway {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|t| t.starts_with("text/html"));
         if html && status.is_success() {
-            body = announce_server_origin(body, &base(&connection)?);
+            body = announce(body, &base(&connection)?, self.menu.as_deref());
         }
         if logout || (status == StatusCode::UNAUTHORIZED && token.is_some()) {
             self.forget_token(id)?;
@@ -304,7 +312,18 @@ impl Gateway {
         let mut response = Response::builder().status(status.as_u16());
         for (name, value) in headers.iter() {
             if !DROPPED_RESPONSE_HEADERS.contains(&name.as_str()) {
-                response = response.header(name.as_str(), value.as_bytes());
+                let framing = self
+                    .menu
+                    .as_ref()
+                    .filter(|_| html && name.as_str() == "content-security-policy")
+                    .zip(value.to_str().ok());
+                response = match framing {
+                    Some((menu, policy)) => response.header(
+                        name.as_str(),
+                        policy.replacen("frame-src ", &format!("frame-src {menu} "), 1),
+                    ),
+                    None => response.header(name.as_str(), value.as_bytes()),
+                };
             }
         }
         let mut response = response
@@ -409,13 +428,16 @@ fn base(connection: &Connection) -> Result<Url> {
 }
 /// The page runs on a local origin, so it learns the server's public origin (for
 /// example to show MCP configuration) from a meta element instead of `location`.
-fn announce_server_origin(body: Vec<u8>, base: &Url) -> Vec<u8> {
+fn announce(body: Vec<u8>, base: &Url, menu: Option<&str>) -> Vec<u8> {
     let html = match String::from_utf8(body) {
         Ok(html) => html,
         Err(e) => return e.into_bytes(),
     };
+    let menu = menu.map_or(String::new(), |origin| {
+        format!("\n    <meta name=\"minerva-menu\" content=\"{origin}\" />")
+    });
     let meta = format!(
-        "<head>\n    <meta name=\"minerva-server-origin\" content=\"{}\" />",
+        "<head>\n    <meta name=\"minerva-server-origin\" content=\"{}\" />{menu}",
         base.origin()
             .ascii_serialization()
             .replace(['"', '<', '>', '&'], "")

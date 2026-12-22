@@ -8893,10 +8893,15 @@ let desktopServers = null;
 const desktopRemote =
   !!document.querySelector('meta[name="minerva-server-origin"]') &&
   /\.localhost$/.test(location.hostname);
+// Where the desktop app serves its list of the other servers. This page shows
+// it in a frame and cannot read it. Older apps have none.
+const desktopMenu =
+  desktopRemote &&
+  document.querySelector('meta[name="minerva-menu"]')?.content;
 /**
  * The workspace menu, grouped like the places notes live: this computer, then
  * each server the desktop app knows with its workspaces; then adding a server,
- * creating, and importing.
+ * creating, and importing. On a server's page, that server comes first.
  */
 function workspaceMenuItems() {
   const w = currentWorkspace();
@@ -8905,7 +8910,7 @@ function workspaceMenuItems() {
   const row = (x) =>
     `<button role="menuitemradio" aria-checked="${x.id === workspaceId}" data-workspace="${x.id}" tabindex="-1">${square(x.name)}<span class="workspace-name">${esc(x.name)}</span>${x.id === workspaceId ? icon("check") : ""}</button>`;
   const heading = (title, detail = "") =>
-    `<div class="menu-heading" role="presentation"><strong>${esc(title)}</strong>${detail ? `<small>${esc(detail)}</small>` : ""}</div>`;
+    `<div class="menu-heading" role="presentation"><strong style="--chars:${[...title].length}">${esc(title)}</strong>${detail ? `<small>${esc(detail)}</small>` : ""}</div>`;
   const offline = new Set(replicas.map((r) => r.workspace_id));
   let html = "";
   if (localMode) {
@@ -8930,9 +8935,14 @@ function workspaceMenuItems() {
     }
     html += `<div class="menu-separator" role="separator"></div><button role="menuitem" data-workspace="add-server" tabindex="-1"><span class="square new">${icon("plus")}</span><span class="workspace-name">${$t("Add server")}</span></button>`;
   } else {
-    html += heading(desktopRemote ? "This server" : location.host);
+    html += heading(
+      new URL(serverOrigin()).host,
+      desktopRemote ? data.user.email : "",
+    );
     html += data.workspaces.map(row).join("");
-    if (desktopRemote)
+    if (desktopMenu)
+      html += `<div class="menu-separator" role="separator"></div><div class="menu-places" role="presentation"></div><div class="menu-separator" role="separator"></div><button role="menuitem" data-workspace="all-servers" tabindex="-1"><span class="square new">${icon("list")}</span><span class="workspace-name">${$t("Manage servers…")}</span></button>`;
+    else if (desktopRemote)
       html += `<div class="menu-separator" role="separator"></div><button role="menuitem" data-workspace="this-computer" tabindex="-1"><span class="square new">${icon("home")}</span><span class="workspace-name">${$t("This computer")}</span></button><button role="menuitem" data-workspace="all-servers" tabindex="-1"><span class="square new">${icon("list")}</span><span class="workspace-name">${$t("All servers…")}</span></button>`;
   }
   html += `<div class="menu-separator" role="separator"></div>`;
@@ -8971,11 +8981,79 @@ function addServer() {
     "Add server",
   );
 }
+/** The frame with the desktop app's other servers, in the open menu. */
+let stopPlaces = null;
+function desktopPlaces(menu, { close, move }) {
+  const frame = document.createElement("iframe");
+  frame.className = "menu-places-frame";
+  frame.title = $t("Other servers");
+  frame.tabIndex = -1;
+  frame.src = `${desktopMenu}/?${new URLSearchParams({
+    current: location.hostname.replace(/^minerva\./, ""),
+    page: `${location.protocol}//${location.host}`,
+    lang: document.documentElement.lang,
+  })}`;
+  const tell = (message) =>
+    frame.contentWindow?.postMessage(
+      { minervaMenu: true, ...message },
+      desktopMenu,
+    );
+  const load = () => {
+    const css = (selector, name) => {
+      const el = $(selector, menu);
+      return el ? getComputedStyle(el)[name] : "";
+    };
+    const own = getComputedStyle(menu);
+    tell({
+      load: true,
+      style: {
+        scheme: document.documentElement.dataset.theme,
+        font: own.fontFamily,
+        ink: own.color,
+        muted: css(".menu-heading small", "color"),
+        line: css(".menu-separator", "backgroundColor"),
+        accent: own.getPropertyValue("--accent").trim(),
+        square: css(".square", "backgroundColor"),
+        "square-ink": css(".square", "color"),
+      },
+    });
+  };
+  const heard = async (e) => {
+    if (e.source !== frame.contentWindow || !e.data?.minervaMenu) return;
+    if (e.data.ready) load();
+    if (Number.isFinite(e.data.height))
+      frame.style.height = `${e.data.height}px`;
+    if (e.data.close) close(true);
+    if (e.data.move) move(frame, e.data.move);
+    if (e.data.save) {
+      await flush().catch(error);
+      tell({ saved: true });
+    }
+  };
+  // The sidebar is drawn again and again: only the latest frame is listened to.
+  stopPlaces?.();
+  addEventListener("message", heard);
+  stopPlaces = () => removeEventListener("message", heard);
+  $(".menu-places", menu).replaceChildren(frame);
+  return { load, focus: (which) => (frame.focus(), tell({ focus: which })) };
+}
 function workspaceMenu() {
   const button = $("#workspace"),
     menu = $("#workspace-menu");
+  let places = null;
   const items = () =>
-    $$("[data-workspace], [data-remote], [data-offline]", menu);
+    $$("[data-workspace], [data-remote], [data-offline], iframe", menu);
+  const focusItem = (item, last = false) =>
+    item?.tagName === "IFRAME"
+      ? places.focus(last ? "last" : "first")
+      : item?.focus();
+  const move = (from, step) => {
+    const list = items();
+    focusItem(
+      list[(list.indexOf(from) + step + list.length) % list.length],
+      step < 0,
+    );
+  };
   const close = (refocus = false) => {
     menu.hidden = true;
     button.setAttribute("aria-expanded", "false");
@@ -8994,6 +9072,8 @@ function workspaceMenu() {
   };
   const open = (focus = true, focusLast = false) => {
     menu.hidden = false;
+    if (places) places.load();
+    else if (desktopMenu) places = desktopPlaces(menu, { close, move });
     if (localMode)
       desktop("servers")
         .then((list) => {
@@ -9024,17 +9104,13 @@ function workspaceMenu() {
     }
   });
   menu.addEventListener("keydown", (e) => {
-    const list = items(),
-      i = list.indexOf(document.activeElement);
-    const move = {
-      ArrowDown: i + 1,
-      ArrowUp: i - 1,
-      Home: 0,
-      End: list.length - 1,
-    }[e.key];
-    if (move !== undefined) {
+    const list = items();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      list[(move + list.length) % list.length]?.focus();
+      move(document.activeElement, e.key === "ArrowDown" ? 1 : -1);
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      focusItem(list.at(e.key === "Home" ? 0 : -1));
     } else if (e.key === "Escape") {
       e.preventDefault();
       close(true);

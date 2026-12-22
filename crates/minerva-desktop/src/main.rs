@@ -13,6 +13,7 @@ mod downloads;
 mod ipc;
 #[cfg(target_os = "linux")]
 mod media;
+mod menu;
 mod origin;
 #[cfg(target_os = "linux")]
 mod print;
@@ -89,7 +90,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 KeyringStore::new("minerva-desktop"),
             ),
         }
-        .with_browser(open_external),
+        .with_browser(open_external)
+        .with_menu(&origin::origin(origin::MENU)),
     );
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
@@ -138,8 +140,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let local = local.clone();
             let worker = worker.clone();
             let runtime = runtime.clone();
+            let proxy = proxy.clone();
             move |_, request, responder| {
-                serve(&gateway, &local, &worker, &runtime, request, responder)
+                serve(
+                    &gateway, &local, &worker, &runtime, &proxy, request, responder,
+                )
             }
         })
         .with_ipc_handler({
@@ -260,6 +265,7 @@ fn serve(
     local: &Arc<LocalServer>,
     worker: &Arc<SyncWorker>,
     runtime: &tokio::runtime::Runtime,
+    proxy: &EventLoopProxy<UserEvent>,
     request: Request<Vec<u8>>,
     responder: RequestAsyncResponder,
 ) {
@@ -272,6 +278,17 @@ fn serve(
         let (gateway, worker) = (gateway.clone(), worker.clone());
         runtime.spawn(async move {
             responder.respond(bridge::handle(gateway, worker, request).await);
+        });
+        return;
+    }
+    if host == origin::MENU {
+        let (gateway, worker, local) = (gateway.clone(), worker.clone(), local.clone());
+        let proxy = proxy.clone();
+        let navigate = move |url| {
+            let _ = proxy.send_event(UserEvent::Navigate(url));
+        };
+        runtime.spawn(async move {
+            responder.respond(menu::handle(gateway, worker, local, navigate, request).await);
         });
         return;
     }
@@ -364,7 +381,9 @@ fn allow_navigation(gateway: &Gateway, videos: Option<&str>, url: &str) -> bool 
         return true;
     }
     match origin::page_host(url) {
-        Some(host) if host == origin::LAUNCHER || host == origin::LOCAL => true,
+        Some(host) if [origin::LAUNCHER, origin::LOCAL, origin::MENU].contains(&host.as_str()) => {
+            true
+        }
         Some(host)
             if origin::connection_id(&host).is_some_and(|id| gateway.connection(id).is_some()) =>
         {

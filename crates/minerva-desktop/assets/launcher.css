@@ -20,6 +20,7 @@
   --page: #f7f8fa;
   color: var(--ink);
   background: var(--page);
+  font-size: 14px;
   font-synthesis: none;
 }
 @media (prefers-color-scheme: dark) {
@@ -70,15 +71,15 @@ header {
   border-radius: 14px;
   background: var(--accent);
   color: white;
-  font-size: 28px;
+  font-size: 26px;
 }
 h1 {
   margin: 0 0 4px;
-  font-size: 26px;
+  font-size: 24px;
 }
 h2 {
   margin: 0 0 12px;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -120,7 +121,7 @@ section {
   white-space: nowrap;
 }
 .server .meta {
-  font-size: 12px;
+  font-size: 10px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -131,7 +132,7 @@ section {
   margin-left: 6px;
   padding: 1px 7px;
   border-radius: 99px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 500;
   background: var(--soft);
   color: var(--accent);
@@ -161,7 +162,7 @@ section {
 .add label {
   display: grid;
   gap: 6px;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
 }
 .add label.check {
@@ -193,7 +194,7 @@ section {
   border: 1px solid var(--field-line);
   border-radius: 7px;
   background: var(--field);
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -218,7 +219,7 @@ section {
 .status {
   min-height: 1.4em;
   margin-bottom: 16px;
-  font-size: 14px;
+  font-size: 12px;
 }
 .status.error {
   color: var(--danger);
@@ -228,7 +229,7 @@ section {
   padding: 12px 14px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--danger) 12%, transparent);
-  font-size: 13px;
+  font-size: 11px;
 }
 .warning .buttons {
   margin-top: 10px;
@@ -236,14 +237,14 @@ section {
   gap: 8px;
 }
 footer {
-  font-size: 12px;
+  font-size: 10px;
 }
 kbd {
   padding: 1px 5px;
   border: 1px solid var(--field-line);
   border-radius: 4px;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .offline {

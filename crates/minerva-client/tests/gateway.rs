@@ -79,7 +79,8 @@ async fn gateway_authenticates_with_stored_tokens_and_isolates_origins() {
         Transport::new().unwrap(),
         Registry::in_memory(),
         SharedStore(credentials.clone()),
-    );
+    )
+    .with_menu("minerva://menu.localhost");
     let connection = gateway.add(&url, "Local", false).await.unwrap();
     assert_eq!(connection.url, format!("{url}/"));
     assert_eq!(
@@ -97,6 +98,12 @@ async fn gateway_authenticates_with_stored_tokens_and_isolates_origins() {
     assert!(html.contains(&format!(
         "<meta name=\"minerva-server-origin\" content=\"{url}\" />"
     )));
+    // The app's list of other servers may be framed.
+    assert!(html.contains("<meta name=\"minerva-menu\" content=\"minerva://menu.localhost\" />"));
+    assert!(page.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("frame-src minerva://menu.localhost "));
     // Note tabs too: their share dialog shows the server's public addresses.
     let pane = gateway
         .handle(id, ORIGIN, request("GET", "/pane", Value::Null))
