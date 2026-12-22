@@ -10,6 +10,8 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-22
+
 ### Added
 
 - Highlights in colours: yellow, orange, pink, purple, blue and green, from the arrow beside the highlight button when text is selected, or written `=={green}text==`. Ctrl+Shift+H uses the colour chosen last. They show on shared and published pages and in exports too.
