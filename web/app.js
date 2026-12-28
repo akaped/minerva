@@ -28,7 +28,7 @@ import { renderAIChat, renderAISettings, stopAI } from "./ai.js";
 import { createWritingAssist } from "./ai-writing.js";
 import {
   cursorPlace,
-  offsetAt, attachPreview, previewHTML, headingLevel } from "./live-preview.js";
+  offsetAt, attachPreview, previewHTML, headingLevel, taskMark } from "./live-preview.js";
 import { renderDashboard } from "./dashboard.js";
 import { emojiPicker } from "./emoji-picker.js";
 import { splitMarkdown, blockCommands, highlightSnippet, slashCommandContext } from "./markdown.js";
@@ -2976,18 +2976,13 @@ function receiveLive(snapshot, result) {
       (el) => (el.disabled = true),
     );
   }
-  const html = new Map(
-    result.note.blocks.map((b, i) => [
-      b.id,
-      { markdown: b.markdown, html: result.note.rendered[i] },
-    ]),
+  // Only what the server rendered is remembered, not what is still being typed.
+  result.note.blocks.forEach((b, i) =>
+    renderedCache.set(b.markdown, result.note.rendered[i]),
   );
-  note.rendered = note.blocks.map((b) =>
-    html.get(b.id)?.markdown === b.markdown
-      ? html.get(b.id).html
-      : (renderedCache.get(b.markdown) ?? esc(b.markdown)),
+  note.rendered = note.blocks.map(
+    (b) => renderedCache.get(b.markdown) ?? pendingHTML(b.markdown),
   );
-  rememberRendered();
   const active = document.activeElement?.matches(".block textarea")
     ? document.activeElement.closest("[data-block]")
     : null;
@@ -3003,7 +2998,7 @@ function receiveLive(snapshot, result) {
       $$(".block").forEach((el) => {
         if (el === active) return;
         const i = note.blocks.findIndex((b) => b.id === el.dataset.block);
-        if (i >= 0) $(".block-body", el).innerHTML = note.rendered[i];
+        if (i >= 0) redrawBlock(el, i);
       });
     const title = $("#note-title");
     if (title && title !== document.activeElement) title.value = note.title;
@@ -4373,9 +4368,29 @@ function emptyBlockHTML() {
     ? `<span class="block-placeholder">${$t("Write something…")}</span>`
     : '<span class="block-empty" aria-hidden="true"></span>';
 }
+function taskToggleHTML(markdown) {
+  const mark = taskMark(markdown);
+  return mark
+    ? `<button class="task-toggle" aria-label="${$t("Toggle task")}" ${!editable() ? "disabled" : ""}>${mark}</button>`
+    : "";
+}
+/** Shows the block at `i` again in its element `el`: its text and its task box. */
+function redrawBlock(el, i) {
+  const { markdown } = note.blocks[i];
+  const body = $(":scope > .block-body", el),
+    box = $(":scope > .task-toggle", el),
+    mark = taskMark(markdown);
+  if (box && mark) box.textContent = mark;
+  else if (box) box.remove();
+  else if (mark) {
+    body.insertAdjacentHTML("beforebegin", taskToggleHTML(markdown));
+    bindTaskToggle(el);
+  }
+  body.innerHTML = note.rendered[i] || emptyBlockHTML();
+}
 function blockHTML(b, i) {
   const level = indentLevel(b.markdown);
-  return `<div class="block${level ? ` indent-${level}` : ""}" role="listitem" data-block="${esc(b.id)}"${level ? ` aria-level="${level + 1}"` : ""}>${editable() ? `<div class="block-controls"><button class="block-handle" title="${$t("Drag to move · click for options · ↑/↓ to move with the keyboard")}" aria-label="${$t("Block options (drag, or press the up and down arrows, to move)")}" aria-haspopup="menu" aria-expanded="false">⠿</button><button data-remove title="${$t("Delete block")}" aria-label="${$t("Delete block")}">×</button></div>` : shareMode ? "" : `<div class="block-controls"><button class="block-handle readonly" title="${$t("Block options")}" aria-label="${$t("Block options")}" aria-haspopup="menu" aria-expanded="false">⠿</button></div>`}${/^\s*- \[[ xX]\]/.test(b.markdown) ? `<button class="task-toggle" aria-label="${$t("Toggle task")}" ${!editable() ? "disabled" : ""}>${/\[[xX]\]/.test(b.markdown) ? "☑" : "☐"}</button>` : ""}<div class="block-body" tabindex="0" ${editable() ? 'aria-describedby="block-edit-hint"' : ""}>${note.rendered?.[i] || emptyBlockHTML()}</div></div>`;
+  return `<div class="block${level ? ` indent-${level}` : ""}" role="listitem" data-block="${esc(b.id)}"${level ? ` aria-level="${level + 1}"` : ""}>${editable() ? `<div class="block-controls"><button class="block-handle" title="${$t("Drag to move · click for options · ↑/↓ to move with the keyboard")}" aria-label="${$t("Block options (drag, or press the up and down arrows, to move)")}" aria-haspopup="menu" aria-expanded="false">⠿</button><button data-remove title="${$t("Delete block")}" aria-label="${$t("Delete block")}">×</button></div>` : shareMode ? "" : `<div class="block-controls"><button class="block-handle readonly" title="${$t("Block options")}" aria-label="${$t("Block options")}" aria-haspopup="menu" aria-expanded="false">⠿</button></div>`}${taskToggleHTML(b.markdown)}<div class="block-body" tabindex="0" ${editable() ? 'aria-describedby="block-edit-hint"' : ""}>${note.rendered?.[i] || emptyBlockHTML()}</div></div>`;
 }
 /** Moves the block at `i` to index `j` and saves. */
 async function moveBlock(i, j) {
@@ -5096,8 +5111,7 @@ document.addEventListener("click", (e) => {
     toggleFold(fold.dataset.fold);
   }
 });
-/** A block's own controls: editing, its task box, handle and delete button. */
-function bindBlock(el) {
+function bindTaskToggle(el) {
   const id = el.dataset.block;
   action($(".task-toggle", el), "click", async () => {
     if (!editable() || blockLocked(id)) return;
@@ -5116,6 +5130,11 @@ function bindBlock(el) {
     renderBlocks();
     await queueSave();
   });
+}
+/** A block's own controls: editing, its task box, handle and delete button. */
+function bindBlock(el) {
+  const id = el.dataset.block;
+  bindTaskToggle(el);
   action($(".block-body", el), "click", (e) => {
     if (
       e.target.closest(
@@ -5894,9 +5913,9 @@ function undoRefused(id, markdown) {
     return;
   note.blocks[i].markdown = markdown;
   markDirty();
-  const body = $(`#blocks [data-block="${CSS.escape(id)}"] > .block-body`);
+  const el = $(`#blocks [data-block="${CSS.escape(id)}"]`);
   note.rendered[i] = renderedCache.get(markdown) ?? pendingHTML(markdown);
-  if (body) body.innerHTML = note.rendered[i] || emptyBlockHTML();
+  if (el) redrawBlock(el, i);
   showRendered(id, markdown);
 }
 function openBlockEditor(id, caret) {
@@ -5935,10 +5954,9 @@ function openBlockEditor(id, caret) {
     // Never waits for the server: what follows (the next block, a split) goes
     // on at once, with the rendered HTML when it is known, else the Markdown
     // styled as in the field until the server's rendering arrives.
-    const rendered = renderedCache.get(b.markdown) ?? pendingHTML(b.markdown);
-    note.rendered[i] = rendered;
+    note.rendered[i] = renderedCache.get(b.markdown) ?? pendingHTML(b.markdown);
     holdHeight(el);
-    body.innerHTML = rendered || emptyBlockHTML();
+    redrawBlock(el, i);
     if (!renderedCache.has(b.markdown)) showRendered(id, b.markdown);
     // Indenting while typing may have given blocks children or taken them away,
     // and a heading may have changed.

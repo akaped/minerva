@@ -10,6 +10,11 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+### Fixed
+
+- The task box beside a block follows its text: it goes away when `- [ ]` is deleted (or the list ends with Enter), and shows at once when a task is typed.
+- A block just typed could keep showing its Markdown (`- [ ] milk`) instead of its formatted text until the note was reopened.
+
 ## [0.9.6] - 2026-12-22
 
 ### Added

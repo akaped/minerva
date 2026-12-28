@@ -105,6 +105,12 @@ export function headingLevel(markdown) {
   return m ? m[1].length : 0;
 }
 
+/** The box shown beside a block that is a task, or "" when it is not one. */
+export function taskMark(markdown) {
+  const box = markdown.match(/^\s*- \[([ xX])\]/);
+  return !box ? "" : box[1] === " " ? "☐" : "☑";
+}
+
 /** How far right of the block's edge the rendered text of a list or task starts. */
 const LIST_TEXT = 23;
 const TASK_TEXT = 25;

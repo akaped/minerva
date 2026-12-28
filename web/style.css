@@ -7939,8 +7939,9 @@ dialog.command-menu .command-menu-hint {
     min-height: 44px;
   }
 }
-/* A task being edited shows its Markdown (`- [ ]`), not its checkbox. */
-.block:has(textarea) > .task-toggle {
+/* A task being edited, or not rendered yet, shows its Markdown (`- [ ]`), not its checkbox. */
+.block:has(textarea) > .task-toggle,
+.block:has(> .block-body > .render-pending) > .task-toggle {
   display: none;
 }
 /* Pictures from the note's files: a slim bar with their details on hover. */

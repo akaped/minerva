@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { previewHTML, headingLevel, frameOf } from "../live-preview.js";
+import { previewHTML, headingLevel, frameOf, taskMark } from "../live-preview.js";
 
 const esc = (s) =>
   String(s).replace(
@@ -58,4 +58,12 @@ test("quotes and callouts are edited in their frame", () => {
     previewHTML("> [!TIP]\n> Use **it**", esc),
     /<span class="lp-callout-kind">\[!TIP\]<\/span>/,
   );
+});
+
+test("only a block starting with a task marker has a task box", () => {
+  assert.equal(taskMark("- [ ] milk"), "☐");
+  assert.equal(taskMark("  - [x] milk [ ]"), "☑");
+  assert.equal(taskMark("- [ ] read [x]"), "☐");
+  for (const text of ["", "milk", "- milk", "[ ] milk", "- [] milk"])
+    assert.equal(taskMark(text), "");
 });
