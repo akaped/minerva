@@ -10,6 +10,8 @@ turns that section into the next version.
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-28
+
 ### Fixed
 
 - The task box beside a block follows its text: it goes away when `- [ ]` is deleted (or the list ends with Enter), and shows at once when a task is typed.
